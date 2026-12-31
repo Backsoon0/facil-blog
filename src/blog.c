@@ -367,6 +367,41 @@ static void parse_date_parts(const char *raw, int *y, int *m, int *d) {
   }
 }
 
+static int is_safe_image_url(const char *s, size_t len) {
+  if (!s || len == 0 || len >= 512)
+    return 0;
+  if (s[0] == '/' && (len < 2 || s[1] != '/'))
+    return 1;
+  if (len > 8 && memcmp(s, "https://", 8) == 0)
+    return 1;
+  if (len > 7 && memcmp(s, "http://", 7) == 0)
+    return 1;
+  return 0;
+}
+
+static char *extract_first_img_src(const char *html) {
+  if (!html)
+    return NULL;
+  const char *p = html;
+  while ((p = strstr(p, "<img")) != NULL) {
+    const char *tag_end = strchr(p, '>');
+    if (!tag_end)
+      break;
+    const char *src = strstr(p, "src=\"");
+    if (src && src < tag_end) {
+      src += 5;
+      const char *q = strchr(src, '"');
+      if (q && q < tag_end && q > src) {
+        size_t len = (size_t)(q - src);
+        if (is_safe_image_url(src, len))
+          return xstrdup_n(src, len);
+      }
+    }
+    p = tag_end + 1;
+  }
+  return NULL;
+}
+
 static int parse_post_file(const char *filepath,
                            const char *filename,
                            FIOBJ link_meta,
@@ -439,6 +474,18 @@ static int parse_post_file(const char *filepath,
                    (klen == 4 && strncmp(k, "date", 4) == 0)) {
           free(post->pub_date_raw);
           post->pub_date_raw = xstrdup_n(v, vlen);
+        } else if ((klen == 11 && strncmp(k, "updatedDate", 11) == 0) ||
+                   (klen == 7 && strncmp(k, "lastmod", 7) == 0) ||
+                   (klen == 7 && strncmp(k, "updated", 7) == 0)) {
+          free(post->updated_date_raw);
+          post->updated_date_raw = xstrdup_n(v, vlen);
+        } else if ((klen == 5 && strncmp(k, "image", 5) == 0) ||
+                   (klen == 5 && strncmp(k, "cover", 5) == 0) ||
+                   (klen == 7 && strncmp(k, "ogImage", 7) == 0)) {
+          if (is_safe_image_url(v, vlen)) {
+            free(post->image);
+            post->image = xstrdup_n(v, vlen);
+          }
         } else if (klen == 11 && strncmp(k, "description", 11) == 0) {
           free(post->description);
           post->description = xstrdup_n(v, vlen);
@@ -461,6 +508,8 @@ static int parse_post_file(const char *filepath,
     free(post->title);
     free(post->description);
     free(post->pub_date_raw);
+    free(post->updated_date_raw);
+    free(post->image);
     memset(post, 0, sizeof(*post));
     return 1; /* skipped draft */
   }
@@ -476,12 +525,17 @@ static int parse_post_file(const char *filepath,
   if (!post->description) {
     post->description = xstrdup("");
   }
-  if (!post->title || !post->pub_date_raw || !post->description) {
+  if (!post->updated_date_raw) {
+    post->updated_date_raw = xstrdup("");
+  }
+  if (!post->title || !post->pub_date_raw || !post->description || !post->updated_date_raw) {
     free(raw);
     free(post->slug);
     free(post->title);
     free(post->description);
     free(post->pub_date_raw);
+    free(post->updated_date_raw);
+    free(post->image);
     memset(post, 0, sizeof(*post));
     return -1;
   }
@@ -499,6 +553,10 @@ static int parse_post_file(const char *filepath,
                                           &post->toc,
                                           &post->toc_count);
   post->has_math = (enable_katex && post->html && strstr(post->html, "<x-equation") != NULL) ? 1 : 0;
+  if (!post->image || !post->image[0]) {
+    free(post->image);
+    post->image = extract_first_img_src(post->html);
+  }
   fio_bstr_free(raw_html);
   free(raw);
   return 0;
@@ -511,6 +569,8 @@ static void free_post(blog_post_s *p) {
   free(p->title);
   free(p->description);
   free(p->pub_date_raw);
+  free(p->updated_date_raw);
+  free(p->image);
   free(p->html);
   for (size_t i = 0; i < p->toc_count; ++i) {
     free(p->toc[i].id);

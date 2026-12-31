@@ -68,6 +68,7 @@ void blog_config_defaults(blog_config_s *cfg) {
            "A calm, minimalist personal blog powered by facil.io in C.",
            58);
   copy_str(cfg->site_url, sizeof(cfg->site_url), "http://localhost:3000", 21);
+  cfg->site_og_image[0] = '\0';
   copy_str(cfg->site_language, sizeof(cfg->site_language), "zh-CN", 5);
 
   cfg->content_width_rem = 35.0;
@@ -143,6 +144,7 @@ int blog_config_load(blog_config_s *cfg, const char *json_path) {
                 cfg->site_description_en,
                 sizeof(cfg->site_description_en));
   json_read_str(root, "site.website", cfg->site_url, sizeof(cfg->site_url));
+  json_read_str(root, "site.ogImage", cfg->site_og_image, sizeof(cfg->site_og_image));
   json_read_str(root,
                 "site.language",
                 cfg->site_language,

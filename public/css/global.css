@@ -235,6 +235,13 @@ header nav {
   align-items: center;
 }
 
+header .site-title {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+
 header a {
   font-weight: var(--font-weight-bold);
   color: var(--text-primary);

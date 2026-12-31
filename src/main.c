@@ -436,6 +436,11 @@ static void on_blog_request(fio_http_s *h) {
   int copy_body = !g_blog.no_reload;
 
   if (is_home) {
+    if (sub_len == 11 && memcmp(sub, "/index.html", 11) == 0) {
+      blog_store_release(&g_blog, snap);
+      send_redirect(h, 301, (lang == BLOG_LANG_EN) ? "/en/" : "/");
+      return;
+    }
     send_cached_response(h,
                          200,
                          "text/html; charset=utf-8",
@@ -466,6 +471,18 @@ static void on_blog_request(fio_http_s *h) {
   if (valid_slug) {
     const blog_slug_entry_s *entry = blog_snapshot_find_slug(snap, slug, slug_len);
     if (entry && entry->page[li].body) {
+      if (plen == 0 || p[plen - 1] != '/') {
+        char loc[256];
+        snprintf(loc,
+                 sizeof(loc),
+                 "%s/%.*s/",
+                 (lang == BLOG_LANG_EN) ? "/en" : "",
+                 (int)slug_len,
+                 slug);
+        blog_store_release(&g_blog, snap);
+        send_redirect(h, 301, loc);
+        return;
+      }
       send_cached_response(h,
                            200,
                            "text/html; charset=utf-8",

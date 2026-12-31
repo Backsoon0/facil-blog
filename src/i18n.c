@@ -17,6 +17,9 @@ static const i18n_strings_s I18N_ZH = {
     .not_found_title = "404",
     .not_found_text = "页面未找到…",
     .empty_posts = "暂无文章。",
+    .post_nav_aria = "文章导航",
+    .prev_post = "上一篇",
+    .next_post = "下一篇",
     .powered_prefix = "由 ",
     .powered_suffix = " 驱动",
 };
@@ -36,6 +39,9 @@ static const i18n_strings_s I18N_EN = {
     .not_found_title = "404",
     .not_found_text = "Page Not Found…",
     .empty_posts = "No posts yet.",
+    .post_nav_aria = "Post navigation",
+    .prev_post = "Newer",
+    .next_post = "Older",
     .powered_prefix = "Powered by ",
     .powered_suffix = "",
 };

@@ -77,6 +77,77 @@ static char *bstr_append_site_url_raw(char *out, const char *site_url) {
   return fio_bstr_write(out, site_url, len);
 }
 
+static char *bstr_append_json_ld_escaped(char *out, const char *s) {
+  if (!s)
+    return out;
+  for (const unsigned char *p = (const unsigned char *)s; *p; ++p) {
+    switch (*p) {
+    case '"': out = BSTR_LIT(out, "\\\""); break;
+    case '\\': out = BSTR_LIT(out, "\\\\"); break;
+    case '\b': out = BSTR_LIT(out, "\\b"); break;
+    case '\f': out = BSTR_LIT(out, "\\f"); break;
+    case '\n': out = BSTR_LIT(out, "\\n"); break;
+    case '\r': out = BSTR_LIT(out, "\\r"); break;
+    case '\t': out = BSTR_LIT(out, "\\t"); break;
+    case '<': out = BSTR_LIT(out, "\\u003c"); break;
+    case '>': out = BSTR_LIT(out, "\\u003e"); break;
+    case '&': out = BSTR_LIT(out, "\\u0026"); break;
+    default:
+      if (*p < 0x20) {
+        char u[8];
+        snprintf(u, sizeof(u), "\\u%04x", (unsigned)*p);
+        out = fio_bstr_write(out, u, 6);
+      } else {
+        out = fio_bstr_write(out, (const char *)p, 1);
+      }
+      break;
+    }
+  }
+  return out;
+}
+
+static char *bstr_append_site_url_json_ld(char *out, const char *site_url) {
+  if (!site_url)
+    return out;
+  size_t len = strlen(site_url);
+  while (len > 0 && site_url[len - 1] == '/')
+    len--;
+  char tmp[256];
+  if (len >= sizeof(tmp))
+    len = sizeof(tmp) - 1;
+  memcpy(tmp, site_url, len);
+  tmp[len] = '\0';
+  return bstr_append_json_ld_escaped(out, tmp);
+}
+
+static int is_absolute_http_url(const char *url) {
+  if (!url)
+    return 0;
+  return (strncmp(url, "https://", 8) == 0 || strncmp(url, "http://", 7) == 0);
+}
+
+static char *bstr_append_abs_url_html(char *out, const char *site_url, const char *url) {
+  if (!url || !url[0])
+    return out;
+  if (is_absolute_http_url(url))
+    return bstr_append_html_esc_cstr(out, url);
+  out = bstr_append_site_url(out, site_url);
+  if (url[0] != '/')
+    out = BSTR_LIT(out, "/");
+  return bstr_append_html_esc_cstr(out, url);
+}
+
+static char *bstr_append_abs_url_json_ld(char *out, const char *site_url, const char *url) {
+  if (!url || !url[0])
+    return out;
+  if (is_absolute_http_url(url))
+    return bstr_append_json_ld_escaped(out, url);
+  out = bstr_append_site_url_json_ld(out, site_url);
+  if (url[0] != '/')
+    out = BSTR_LIT(out, "/");
+  return bstr_append_json_ld_escaped(out, url);
+}
+
 static char *bstr_append_json_escaped(char *out, const char *s) {
   if (!s)
     return out;
@@ -295,16 +366,25 @@ static char *append_html_head(char *out,
                               const blog_snapshot_s *snap,
                               blog_lang_e lang,
                               const char *page_title,
+                              const char *headline,
                               const char *page_desc,
                               const char *canonical_path,
                               const char *zh_path,
                               const char *en_path,
                               const char *og_type,
                               const char *pub_date_raw,
+                              const char *updated_date_raw,
+                              const char *image_url,
                               int is_post,
                               int load_katex) {
   const blog_config_s *cfg = &snap->config;
   const i18n_strings_s *tr = i18n_get(lang);
+  const char *effective_image = (image_url && image_url[0])
+                                    ? image_url
+                                    : (cfg->site_og_image[0] ? cfg->site_og_image : NULL);
+  const char *modified_date = (updated_date_raw && updated_date_raw[0])
+                                  ? updated_date_raw
+                                  : pub_date_raw;
   char width_style[160];
   snprintf(width_style,
            sizeof(width_style),
@@ -352,6 +432,22 @@ static char *append_html_head(char *out,
       out = bstr_append_site_url(out, cfg->site_url);
       out = bstr_append_html_esc_cstr(out, zh_path);
       out = BSTR_LIT(out, "\">\n");
+    } else if (zh_path) {
+      out = BSTR_LIT(out, "<link rel=\"alternate\" hreflang=\"zh-CN\" href=\"");
+      out = bstr_append_site_url(out, cfg->site_url);
+      out = bstr_append_html_esc_cstr(out, zh_path);
+      out = BSTR_LIT(out, "\">\n<link rel=\"alternate\" hreflang=\"x-default\" href=\"");
+      out = bstr_append_site_url(out, cfg->site_url);
+      out = bstr_append_html_esc_cstr(out, zh_path);
+      out = BSTR_LIT(out, "\">\n");
+    } else if (en_path) {
+      out = BSTR_LIT(out, "<link rel=\"alternate\" hreflang=\"en\" href=\"");
+      out = bstr_append_site_url(out, cfg->site_url);
+      out = bstr_append_html_esc_cstr(out, en_path);
+      out = BSTR_LIT(out, "\">\n<link rel=\"alternate\" hreflang=\"x-default\" href=\"");
+      out = bstr_append_site_url(out, cfg->site_url);
+      out = bstr_append_html_esc_cstr(out, en_path);
+      out = BSTR_LIT(out, "\">\n");
     }
     out = BSTR_LIT(out, "<meta property=\"og:site_name\" content=\"");
     out = bstr_append_html_esc_cstr(out, cfg_title(cfg, lang));
@@ -370,12 +466,104 @@ static char *append_html_head(char *out,
       out = bstr_append_html_esc_cstr(out, canonical_path);
       out = BSTR_LIT(out, "\">\n");
     }
+    if (effective_image) {
+      out = BSTR_LIT(out, "<meta property=\"og:image\" content=\"");
+      out = bstr_append_abs_url_html(out, cfg->site_url, effective_image);
+      out = BSTR_LIT(out, "\">\n");
+    }
     if (pub_date_raw && pub_date_raw[0]) {
       out = BSTR_LIT(out, "<meta property=\"article:published_time\" content=\"");
       out = bstr_append_html_esc_cstr(out, pub_date_raw);
       out = BSTR_LIT(out, "\">\n");
     }
-    out = BSTR_LIT(out, "<meta name=\"twitter:card\" content=\"summary\">\n");
+    if (updated_date_raw && updated_date_raw[0]) {
+      out = BSTR_LIT(out, "<meta property=\"article:modified_time\" content=\"");
+      out = bstr_append_html_esc_cstr(out, updated_date_raw);
+      out = BSTR_LIT(out, "\">\n");
+    }
+    if (is_post && cfg->site_author[0]) {
+      out = BSTR_LIT(out, "<meta property=\"article:author\" content=\"");
+      out = bstr_append_html_esc_cstr(out, cfg->site_author);
+      out = BSTR_LIT(out, "\">\n");
+    }
+    out = BSTR_LIT(out, "<meta name=\"twitter:card\" content=\"");
+    out = BSTR_CSTR(out, effective_image ? "summary_large_image" : "summary");
+    out = BSTR_LIT(out, "\">\n<meta name=\"twitter:title\" content=\"");
+    out = bstr_append_html_esc_cstr(out, page_title);
+    out = BSTR_LIT(out, "\">\n<meta name=\"twitter:description\" content=\"");
+    out = bstr_append_html_esc_cstr(out, page_desc);
+    out = BSTR_LIT(out, "\">\n");
+    if (effective_image) {
+      out = BSTR_LIT(out, "<meta name=\"twitter:image\" content=\"");
+      out = bstr_append_abs_url_html(out, cfg->site_url, effective_image);
+      out = BSTR_LIT(out, "\">\n");
+    }
+
+    /* JSON-LD Structured Data (Schema.org WebSite / BlogPosting) */
+    out = BSTR_LIT(out, "<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"");
+    if (is_post) {
+      out = BSTR_LIT(out, "BlogPosting\",\"headline\":\"");
+      out = bstr_append_json_ld_escaped(out, (headline && headline[0]) ? headline : page_title);
+      out = BSTR_LIT(out, "\",\"description\":\"");
+      out = bstr_append_json_ld_escaped(out, page_desc);
+      if (canonical_path) {
+        out = BSTR_LIT(out, "\",\"url\":\"");
+        out = bstr_append_abs_url_json_ld(out, cfg->site_url, canonical_path);
+        out = BSTR_LIT(out, "\",\"mainEntityOfPage\":{\"@type\":\"WebPage\",\"@id\":\"");
+        out = bstr_append_abs_url_json_ld(out, cfg->site_url, canonical_path);
+        out = BSTR_LIT(out, "\"}");
+      } else {
+        out = BSTR_LIT(out, "\"");
+      }
+      if (pub_date_raw && pub_date_raw[0]) {
+        out = BSTR_LIT(out, ",\"datePublished\":\"");
+        out = bstr_append_json_ld_escaped(out, pub_date_raw);
+        out = BSTR_LIT(out, "\"");
+      }
+      if (modified_date && modified_date[0]) {
+        out = BSTR_LIT(out, ",\"dateModified\":\"");
+        out = bstr_append_json_ld_escaped(out, modified_date);
+        out = BSTR_LIT(out, "\"");
+      }
+      if (effective_image) {
+        out = BSTR_LIT(out, ",\"image\":\"");
+        out = bstr_append_abs_url_json_ld(out, cfg->site_url, effective_image);
+        out = BSTR_LIT(out, "\"");
+      }
+      out = BSTR_LIT(out, ",\"inLanguage\":\"");
+      out = bstr_append_json_ld_escaped(out, tr->html_lang);
+      out = BSTR_LIT(out, "\"");
+      if (cfg->site_author[0]) {
+        out = BSTR_LIT(out, ",\"author\":{\"@type\":\"Person\",\"name\":\"");
+        out = bstr_append_json_ld_escaped(out, cfg->site_author);
+        out = BSTR_LIT(out, "\"},\"publisher\":{\"@type\":\"Person\",\"name\":\"");
+        out = bstr_append_json_ld_escaped(out, cfg->site_author);
+        out = BSTR_LIT(out, "\"}");
+      }
+    } else {
+      out = BSTR_LIT(out, "WebSite\",\"name\":\"");
+      out = bstr_append_json_ld_escaped(out, cfg_title(cfg, lang));
+      out = BSTR_LIT(out, "\",\"description\":\"");
+      out = bstr_append_json_ld_escaped(out, page_desc);
+      if (canonical_path) {
+        out = BSTR_LIT(out, "\",\"url\":\"");
+        out = bstr_append_abs_url_json_ld(out, cfg->site_url, canonical_path);
+      }
+      out = BSTR_LIT(out, "\",\"inLanguage\":\"");
+      out = bstr_append_json_ld_escaped(out, tr->html_lang);
+      out = BSTR_LIT(out, "\"");
+      if (cfg->site_author[0]) {
+        out = BSTR_LIT(out, ",\"author\":{\"@type\":\"Person\",\"name\":\"");
+        out = bstr_append_json_ld_escaped(out, cfg->site_author);
+        out = BSTR_LIT(out, "\"}");
+      }
+      if (effective_image) {
+        out = BSTR_LIT(out, ",\"image\":\"");
+        out = bstr_append_abs_url_json_ld(out, cfg->site_url, effective_image);
+        out = BSTR_LIT(out, "\"");
+      }
+    }
+    out = BSTR_LIT(out, "}</script>\n");
   }
 
   out = BSTR_LIT(out, "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\">\n"
@@ -431,13 +619,20 @@ static char *append_html_head(char *out,
 static char *append_header(char *out,
                            const blog_config_s *cfg,
                            blog_lang_e lang,
-                           const char *other_path) {
+                           const char *other_path,
+                           int is_home) {
   const i18n_strings_s *tr = i18n_get(lang);
-  out = BSTR_LIT(out, "<header><nav><a href=\"");
+  out = BSTR_LIT(out, "<header><nav>");
+  if (is_home)
+    out = BSTR_LIT(out, "<h1 class=\"site-title\">");
+  out = BSTR_LIT(out, "<a href=\"");
   out = BSTR_CSTR(out, lang_home_path(lang));
   out = BSTR_LIT(out, "\">");
   out = bstr_append_html_esc_cstr(out, cfg_title(cfg, lang));
-  out = BSTR_LIT(out, "</a><div class=\"header-actions\">");
+  out = BSTR_LIT(out, "</a>");
+  if (is_home)
+    out = BSTR_LIT(out, "</h1>");
+  out = BSTR_LIT(out, "<div class=\"header-actions\">");
   out = append_lang_toggle(out, tr, other_path, "lang-toggle");
   if (cfg->theme_toggle)
     out = append_theme_toggle(out, tr);
@@ -531,18 +726,21 @@ char *render_home_page(const blog_snapshot_s *snap, blog_lang_e lang) {
                          snap,
                          lang,
                          cfg_title(cfg, lang),
+                         cfg_title(cfg, lang),
                          cfg_desc(cfg, lang),
                          self_path,
                          "/",
                          "/en/",
                          "website",
                          NULL,
+                         NULL,
+                         NULL,
                          0,
                          0);
   out = BSTR_LIT(out, "<div class=\"page-content\">\n");
   out = BSTR_LIT(out, GRADIENT_MASK_HTML);
   out = BSTR_LIT(out, "\n<div>\n");
-  out = append_header(out, cfg, lang, other_path);
+  out = append_header(out, cfg, lang, other_path, 1);
   out = BSTR_LIT(out, "</div>\n<main>\n");
 
   if (about_html && about_html[0]) {
@@ -621,7 +819,11 @@ char *render_post_page(const blog_snapshot_s *snap,
   char en_path[256];
   snprintf(zh_path, sizeof(zh_path), "/%s/", post->slug);
   snprintf(en_path, sizeof(en_path), "/en/%s/", post->slug);
-  const char *self_path = (lang == BLOG_LANG_EN) ? en_path : zh_path;
+  int has_zh = (post->lang_mask & 1u) != 0;
+  int has_en = (post->lang_mask & 2u) != 0;
+  const char *canonical_path = (lang == BLOG_LANG_EN)
+                                   ? (has_en ? en_path : zh_path)
+                                   : (has_zh ? zh_path : en_path);
   const char *other_path = (lang == BLOG_LANG_EN) ? zh_path : en_path;
 
   const char *desc = (post->description && post->description[0])
@@ -633,12 +835,15 @@ char *render_post_page(const blog_snapshot_s *snap,
                          snap,
                          lang,
                          full_title,
+                         post->title,
                          desc,
-                         self_path,
-                         zh_path,
-                         en_path,
+                         canonical_path,
+                         has_zh ? zh_path : NULL,
+                         has_en ? en_path : NULL,
                          "article",
                          post->pub_date_raw,
+                         post->updated_date_raw,
+                         post->image,
                          1,
                          use_katex);
   out = BSTR_LIT(out, "<div class=\"post-container\">\n<main>\n<div class=\"prose\">\n");
@@ -692,7 +897,61 @@ char *render_post_page(const blog_snapshot_s *snap,
   out = BSTR_LIT(out, "</div>\n</div>\n<article class=\"content\">\n");
   if (post->html)
     out = BSTR_CSTR(out, post->html);
-  out = BSTR_LIT(out, "\n</article>\n</div>\n</main>\n");
+  out = BSTR_LIT(out, "\n</article>\n");
+
+  /* Previous / Next internal navigation for crawlable link equity & UX */
+  const blog_post_s *prev_post = NULL;
+  const blog_post_s *next_post = NULL;
+  int seen_cur = 0;
+  for (size_t i = 0; i < snap->post_count; ++i) {
+    const blog_post_s *cand = &snap->posts[i];
+    if (!post_visible_for_lang(cand, lang))
+      continue;
+    if (cand->slug_len == post->slug_len &&
+        memcmp(cand->slug, post->slug, post->slug_len) == 0) {
+      seen_cur = 1;
+      continue;
+    }
+    if (!seen_cur) {
+      prev_post = cand;
+    } else {
+      next_post = cand;
+      break;
+    }
+  }
+  if (prev_post || next_post) {
+    const char *prefix = lang_prefix(lang);
+    out = BSTR_LIT(out, "<nav class=\"post-nav\" aria-label=\"");
+    out = bstr_append_html_esc_cstr(out, tr->post_nav_aria);
+    out = BSTR_LIT(out, "\">");
+    if (prev_post) {
+      out = BSTR_LIT(out, "<a class=\"post-nav-link post-nav-prev\" href=\"");
+      out = BSTR_CSTR(out, prefix);
+      out = BSTR_LIT(out, "/");
+      out = bstr_append_html_esc_cstr(out, prev_post->slug);
+      out = BSTR_LIT(out, "/\"><span class=\"post-nav-label\">&larr; ");
+      out = bstr_append_html_esc_cstr(out, tr->prev_post);
+      out = BSTR_LIT(out, "</span><span class=\"post-nav-title\">");
+      out = bstr_append_html_esc_cstr(out, prev_post->title);
+      out = BSTR_LIT(out, "</span></a>");
+    } else {
+      out = BSTR_LIT(out, "<span></span>");
+    }
+    if (next_post) {
+      out = BSTR_LIT(out, "<a class=\"post-nav-link post-nav-next\" href=\"");
+      out = BSTR_CSTR(out, prefix);
+      out = BSTR_LIT(out, "/");
+      out = bstr_append_html_esc_cstr(out, next_post->slug);
+      out = BSTR_LIT(out, "/\"><span class=\"post-nav-label\">");
+      out = bstr_append_html_esc_cstr(out, tr->next_post);
+      out = BSTR_LIT(out, " &rarr;</span><span class=\"post-nav-title\">");
+      out = bstr_append_html_esc_cstr(out, next_post->title);
+      out = BSTR_LIT(out, "</span></a>");
+    }
+    out = BSTR_LIT(out, "</nav>\n");
+  }
+
+  out = BSTR_LIT(out, "</div>\n</main>\n");
   out = append_footer(out, cfg, lang, other_path);
   out = BSTR_LIT(out, "</div>\n");
   out = append_html_tail(out, snap, lang, use_katex);
@@ -711,7 +970,10 @@ char *render_404_page(const blog_snapshot_s *snap, blog_lang_e lang) {
                          snap,
                          lang,
                          full_title,
+                         NULL,
                          tr->not_found_text,
+                         NULL,
+                         NULL,
                          NULL,
                          NULL,
                          NULL,
@@ -722,7 +984,7 @@ char *render_404_page(const blog_snapshot_s *snap, blog_lang_e lang) {
   out = BSTR_LIT(out, "<div class=\"page-content\">\n");
   out = BSTR_LIT(out, GRADIENT_MASK_HTML);
   out = BSTR_LIT(out, "\n<div>\n");
-  out = append_header(out, cfg, lang, other_path);
+  out = append_header(out, cfg, lang, other_path, 0);
   out = BSTR_LIT(out, "</div>\n<main>\n<p class=\"error-container\">");
   out = bstr_append_html_esc_cstr(out, tr->not_found_text);
   out = BSTR_LIT(out, "</p>\n</main>\n<div>\n");
@@ -808,7 +1070,8 @@ char *render_atom_feed(const blog_snapshot_s *snap, blog_lang_e lang) {
     out = BSTR_LIT(out, "/");
     out = bstr_append_html_esc_cstr(out, p->slug);
     out = BSTR_LIT(out, "/\"/>\n<updated>");
-    out = bstr_append_html_esc_cstr(out, p->pub_date_raw);
+    out = bstr_append_html_esc_cstr(
+        out, (p->updated_date_raw && p->updated_date_raw[0]) ? p->updated_date_raw : p->pub_date_raw);
     out = BSTR_LIT(out, "T00:00:00Z</updated>\n<summary>");
     out = bstr_append_html_esc_cstr(out, p->description[0] ? p->description : p->title);
     out = BSTR_LIT(out, "</summary>\n</entry>\n");
@@ -874,22 +1137,31 @@ static char *append_sitemap_url(char *out,
     out = bstr_append_html_esc_cstr(out, lastmod);
     out = BSTR_LIT(out, "</lastmod>\n");
   }
-  out = BSTR_LIT(out, "<xhtml:link rel=\"alternate\" hreflang=\"zh-CN\" href=\"");
-  out = bstr_append_site_url(out, site_url);
-  out = bstr_append_html_esc_cstr(out, zh_path);
-  out = BSTR_LIT(out, "\"/>\n<xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"");
-  out = bstr_append_site_url(out, site_url);
-  out = bstr_append_html_esc_cstr(out, en_path);
-  out = BSTR_LIT(out, "\"/>\n<xhtml:link rel=\"alternate\" hreflang=\"x-default\" href=\"");
-  out = bstr_append_site_url(out, site_url);
-  out = bstr_append_html_esc_cstr(out, zh_path);
-  out = BSTR_LIT(out, "\"/>\n</url>\n");
+  if (zh_path && en_path) {
+    out = BSTR_LIT(out, "<xhtml:link rel=\"alternate\" hreflang=\"zh-CN\" href=\"");
+    out = bstr_append_site_url(out, site_url);
+    out = bstr_append_html_esc_cstr(out, zh_path);
+    out = BSTR_LIT(out, "\"/>\n<xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"");
+    out = bstr_append_site_url(out, site_url);
+    out = bstr_append_html_esc_cstr(out, en_path);
+    out = BSTR_LIT(out, "\"/>\n<xhtml:link rel=\"alternate\" hreflang=\"x-default\" href=\"");
+    out = bstr_append_site_url(out, site_url);
+    out = bstr_append_html_esc_cstr(out, zh_path);
+    out = BSTR_LIT(out, "\"/>\n");
+  }
+  out = BSTR_LIT(out, "</url>\n");
   return out;
 }
 
 char *render_sitemap_xml(const blog_snapshot_s *snap) {
   const blog_config_s *cfg = &snap->config;
-  const char *latest_date = (snap->post_count > 0) ? snap->posts[0].pub_date_raw : NULL;
+  const char *latest_date = NULL;
+  if (snap->post_count > 0) {
+    const blog_post_s *top = &snap->posts[0];
+    latest_date = (top->updated_date_raw && top->updated_date_raw[0])
+                      ? top->updated_date_raw
+                      : top->pub_date_raw;
+  }
   char *out = BSTR_LIT(
       NULL,
       "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -901,14 +1173,21 @@ char *render_sitemap_xml(const blog_snapshot_s *snap) {
 
   for (size_t i = 0; i < snap->post_count; ++i) {
     const blog_post_s *p = &snap->posts[i];
-    if (!post_visible_for_lang(p, BLOG_LANG_ZH))
-      continue;
     char zh_path[256];
     char en_path[256];
     snprintf(zh_path, sizeof(zh_path), "/%s/", p->slug);
     snprintf(en_path, sizeof(en_path), "/en/%s/", p->slug);
-    out = append_sitemap_url(out, cfg->site_url, zh_path, zh_path, en_path, p->pub_date_raw);
-    out = append_sitemap_url(out, cfg->site_url, en_path, zh_path, en_path, p->pub_date_raw);
+    const char *loc = (p->lang == BLOG_LANG_EN) ? en_path : zh_path;
+    const char *lastmod = (p->updated_date_raw && p->updated_date_raw[0])
+                              ? p->updated_date_raw
+                              : p->pub_date_raw;
+    int bilingual = (p->lang_mask == 3u);
+    out = append_sitemap_url(out,
+                             cfg->site_url,
+                             loc,
+                             bilingual ? zh_path : NULL,
+                             bilingual ? en_path : NULL,
+                             lastmod);
   }
 
   out = BSTR_LIT(out, "</urlset>\n");

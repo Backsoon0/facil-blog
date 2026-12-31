@@ -23,6 +23,9 @@ typedef struct i18n_strings_s {
   const char *not_found_title; /* "404 · 页面未找到" / "404 · Not Found" */
   const char *not_found_text;  /* "页面未找到…" / "Page Not Found…" */
   const char *empty_posts;     /* "暂无文章。" / "No posts yet." */
+  const char *post_nav_aria;   /* "文章导航" / "Post navigation" */
+  const char *prev_post;       /* "上一篇" / "Newer" */
+  const char *next_post;       /* "下一篇" / "Older" */
   const char *powered_prefix;  /* "由 " / "Powered by " */
   const char *powered_suffix;  /* " 驱动" / "" */
 } i18n_strings_s;

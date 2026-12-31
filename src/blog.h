@@ -21,7 +21,9 @@ typedef struct blog_post_s {
   uint8_t lang_mask; /* bit 0 = ZH exists for slug, bit 1 = EN exists for slug */
   char *title;
   char *description;
-  char *pub_date_raw; /* YYYY-MM-DD */
+  char *pub_date_raw;     /* YYYY-MM-DD */
+  char *updated_date_raw; /* optional YYYY-MM-DD */
+  char *image;            /* optional og:image (frontmatter or first post img) */
   int year;
   int month;
   int day;
