@@ -1,0 +1,64 @@
+name: CodeQL Security Analysis
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Weekly scan every Monday at 03:00 UTC
+    - cron: '0 3 * * 1'
+
+permissions:
+  actions: read
+  contents: read
+  security-events: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (c-cpp)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: c-cpp
+          queries: security-extended
+          config: |
+            paths-ignore:
+              - third_party
+              - 'third_party/**'
+
+      - name: Build project with Makefile
+        run: |
+          set -euo pipefail
+          EXTRA_LDFLAGS=""
+          # src/fio_runtime.h disables built-in TLS via FIO_NO_TLS=1 by default.
+          # If built-in TLS is re-enabled, install libssl-dev and link OpenSSL.
+          if ! grep -q "define FIO_NO_TLS" src/fio_runtime.h; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libssl-dev
+            EXTRA_LDFLAGS="-lssl -lcrypto"
+          fi
+
+          make clean
+          if [ -n "${EXTRA_LDFLAGS}" ]; then
+            make LDFLAGS="-lpthread -lm ${EXTRA_LDFLAGS}"
+          else
+            make
+          fi
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:c-cpp"
+          upload: true

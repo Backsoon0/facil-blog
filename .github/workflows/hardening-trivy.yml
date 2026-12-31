@@ -1,0 +1,161 @@
+name: Binary Hardening & Container Vulnerability Scan
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Weekly scan every Monday at 03:30 UTC
+    - cron: '30 3 * * 1'
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  binary-hardening:
+    name: Checksec Binary Hardening Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install checksec
+        run: |
+          sudo apt-get update
+          PKGS="checksec"
+          if ! grep -q "define FIO_NO_TLS" src/fio_runtime.h; then
+            PKGS="${PKGS} libssl-dev"
+          fi
+          sudo apt-get install -y --no-install-recommends ${PKGS}
+
+      - name: Build release binary with Makefile
+        run: |
+          set -euo pipefail
+          EXTRA_LDFLAGS=""
+          if ! grep -q "define FIO_NO_TLS" src/fio_runtime.h; then
+            EXTRA_LDFLAGS="-lssl -lcrypto"
+          fi
+
+          make clean
+          if [ -n "${EXTRA_LDFLAGS}" ]; then
+            make LDFLAGS="-lpthread -lm ${EXTRA_LDFLAGS}"
+          else
+            make
+          fi
+
+      - name: Audit RELRO / Canary / NX / PIE / FORTIFY with checksec
+        run: |
+          set -euo pipefail
+
+          echo "=== checksec summary ==="
+          checksec --file=./blog || true
+
+          # Support both checksec v2.5/2.6 (--output=json) and v2.7+ (--format=json)
+          JSON_OUT=$(checksec --output=json --file=./blog 2>/dev/null || checksec --format=json --file=./blog)
+          echo "=== checksec JSON ==="
+          echo "${JSON_OUT}"
+
+          CHECKSEC_JSON="${JSON_OUT}" python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          raw = os.environ["CHECKSEC_JSON"].strip()
+          data = json.loads(raw)
+
+          # checksec JSON wraps properties under the binary path key
+          entry = next(iter(data.values())) if isinstance(data, dict) else {}
+          if not isinstance(entry, dict):
+              print("::error::Unexpected checksec JSON format", file=sys.stderr)
+              sys.exit(1)
+
+          def norm(val):
+              return str(val).strip().lower()
+
+          relro = norm(entry.get("relro", ""))
+          canary = norm(entry.get("canary", ""))
+          nx = norm(entry.get("nx", ""))
+          pie = norm(entry.get("pie", ""))
+          fortify = norm(entry.get("fortify_source", entry.get("fortify", "")))
+
+          print(f"Parsed hardening flags: RELRO={relro}, Canary={canary}, NX={nx}, PIE={pie}, FORTIFY={fortify}")
+
+          failures = []
+          if relro not in ("full", "partial"):
+              failures.append(f"RELRO disabled (got '{relro}')")
+          elif relro == "partial":
+              print("::warning::Binary uses Partial RELRO; consider adding -Wl,-z,relro,-z,now for Full RELRO")
+
+          if canary != "yes":
+              failures.append(f"Stack Canary disabled (got '{canary}')")
+          if nx != "yes":
+              failures.append(f"NX disabled (got '{nx}')")
+          if pie != "yes":
+              failures.append(f"PIE disabled (got '{pie}')")
+          if fortify != "yes":
+              failures.append(f"FORTIFY_SOURCE disabled (got '{fortify}')")
+
+          if failures:
+              for f in failures:
+                  print(f"::error::Hardening check failed: {f}", file=sys.stderr)
+              sys.exit(1)
+
+          print("All required binary hardening protections (RELRO, Canary, NX, PIE, FORTIFY) are enabled.")
+          PY
+
+  trivy-container-scan:
+    name: Trivy Docker Image Scan (CRITICAL,HIGH)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check for Dockerfile
+        id: check_dockerfile
+        run: |
+          if [ -f Dockerfile ]; then
+            echo "exists=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "exists=false" >> "${GITHUB_OUTPUT}"
+            echo "No Dockerfile found; skipping Trivy container image scan."
+          fi
+
+      - name: Build Docker image
+        if: steps.check_dockerfile.outputs.exists == 'true'
+        run: docker build -t facil-blog:audit .
+
+      - name: Run Trivy vulnerability scan (SARIF report)
+        if: steps.check_dockerfile.outputs.exists == 'true'
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: 'facil-blog:audit'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '0'
+
+      - name: Upload Trivy scan results to GitHub Security tab
+        if: steps.check_dockerfile.outputs.exists == 'true'
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: 'trivy-results.sarif'
+          category: 'trivy-container'
+
+      - name: Enforce CRITICAL,HIGH vulnerability gate
+        if: steps.check_dockerfile.outputs.exists == 'true'
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: 'facil-blog:audit'
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '1'

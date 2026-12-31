@@ -1,0 +1,356 @@
+name: Runtime Sanitizers (ASan + UBSan / TSan)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  asan-ubsan:
+    name: ASan + UBSan (Routes, Fuzzing & Leak Check)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build ./blog with ASan + UBSan
+        run: |
+          set -euo pipefail
+          EXTRA_LDFLAGS=""
+          if ! grep -q "define FIO_NO_TLS" src/fio_runtime.h; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libssl-dev
+            EXTRA_LDFLAGS="-lssl -lcrypto"
+          fi
+
+          make clean
+          make \
+            CFLAGS="-std=c11 -O1 -g -fno-omit-frame-pointer -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -MMD -MP -Isrc -Ithird_party -Ithird_party/md4c -fsanitize=address,undefined -fno-sanitize-recover=all" \
+            LDFLAGS="-fsanitize=address,undefined -lpthread -lm ${EXTRA_LDFLAGS}"
+
+      - name: Exercise normal & malformed routes and verify clean SIGTERM exit
+        env:
+          ASAN_OPTIONS: "detect_leaks=1:abort_on_error=1:halt_on_error=1:check_initialization_order=1:strict_init_order=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+          LSAN_OPTIONS: "exitcode=23"
+        run: |
+          set -euo pipefail
+
+          PORT=18080
+          BASE="http://127.0.0.1:${PORT}"
+          LOG_FILE="asan-ubsan.log"
+
+          ./blog -b 127.0.0.1 -p "${PORT}" -t 2 > "${LOG_FILE}" 2>&1 &
+          SERVER_PID=$!
+
+          cleanup() {
+            if kill -0 "${SERVER_PID}" 2>/dev/null; then
+              kill -KILL "${SERVER_PID}" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+
+          # Wait for server to listen
+          READY=0
+          for _ in $(seq 1 40); do
+            if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+              echo "::error::Server exited prematurely during startup"
+              cat "${LOG_FILE}"
+              exit 1
+            fi
+            if curl -sf -o /dev/null "${BASE}/"; then
+              READY=1
+              break
+            fi
+            sleep 0.25
+          done
+          if [ "${READY}" -ne 1 ]; then
+            echo "::error::Server did not become ready in time"
+            cat "${LOG_FILE}"
+            exit 1
+          fi
+
+          assert_status() {
+            local desc="$1"
+            local expected_regex="$2"
+            shift 2
+            local code
+            code=$(curl -sS --max-time 5 -o /tmp/resp_body -w '%{http_code}' "$@")
+            echo "[ASan test] ${desc} -> HTTP ${code}"
+            local pattern="^(${expected_regex})$"
+            if ! [[ "${code}" =~ ${pattern} ]]; then
+              echo "::error::Unexpected status for ${desc}: got ${code}, expected ${expected_regex}"
+              head -c 500 /tmp/resp_body || true
+              cat "${LOG_FILE}"
+              exit 1
+            fi
+          }
+
+          # Discover a real post slug dynamically (fallback: hello-facil-chiri)
+          curl -sf "${BASE}/api/posts.json" -o /tmp/posts.json
+          POST_SLUG=$(python3 -c '
+          import json
+          data = json.load(open("/tmp/posts.json", encoding="utf-8"))
+          posts = data if isinstance(data, list) else data.get("posts", [])
+          print(posts[0]["slug"] if posts and isinstance(posts[0], dict) and "slug" in posts[0] else "hello-facil-chiri")
+          ')
+          echo "Using post slug: ${POST_SLUG}"
+
+          # 1. Normal routes
+          assert_status "GET /" "200" "${BASE}/"
+          assert_status "GET / (Accept-Encoding: br, gzip)" "200" -H "Accept-Encoding: br, gzip" "${BASE}/"
+          assert_status "GET /en/" "200" "${BASE}/en/"
+          assert_status "GET /${POST_SLUG}/" "200" "${BASE}/${POST_SLUG}/"
+          assert_status "GET /en/${POST_SLUG}/" "200" "${BASE}/en/${POST_SLUG}/"
+          assert_status "GET /rss.xml" "200" "${BASE}/rss.xml"
+          assert_status "GET /atom.xml" "200" "${BASE}/atom.xml"
+          assert_status "GET /api/posts.json" "200" "${BASE}/api/posts.json"
+          assert_status "GET /?lang=en (redirect)" "302" "${BASE}/?lang=en"
+          assert_status "GET /?lang=en (follow)" "200" -L "${BASE}/?lang=en"
+          assert_status "GET /${POST_SLUG}/?lang=en" "302" "${BASE}/${POST_SLUG}/?lang=en"
+          assert_status "GET /robots.txt" "200" "${BASE}/robots.txt"
+          assert_status "GET /sitemap.xml" "200" "${BASE}/sitemap.xml"
+
+          # 2. Malformed & boundary requests
+          assert_status "Path traversal /%2e%2e/config.json" "400|404" --path-as-is "${BASE}/%2e%2e/config.json"
+          if grep -q '"contentDir"' /tmp/resp_body; then
+            echo "::error::Path traversal leaked config.json!"
+            exit 1
+          fi
+
+          assert_status "Path traversal /../config.json" "400|404" --path-as-is "${BASE}/../config.json"
+          if grep -q '"contentDir"' /tmp/resp_body; then
+            echo "::error::Raw path traversal leaked config.json!"
+            exit 1
+          fi
+
+          LONG_SLUG_512=$(python3 -c 'print("a" * 512)')
+          LONG_SLUG_2048=$(python3 -c 'print("b" * 2048)')
+          assert_status "Overlong slug (512)" "400|404|414" "${BASE}/${LONG_SLUG_512}/"
+          assert_status "Overlong slug (2048)" "400|404|414" "${BASE}/${LONG_SLUG_2048}/"
+
+          assert_status "Empty lang query /?lang=" "200|302|400|404" "${BASE}/?lang="
+          assert_status "Malformed query /?&&&===%zz&lang=../../etc/passwd" "200|302|400|404" -g "${BASE}/?&&&===%zz&lang=../../etc/passwd"
+          assert_status "Header-injection query /?lang=%00%0d%0aX-Test:1" "200|302|400|404" -g "${BASE}/?lang=%00%0d%0aX-Test:1"
+          assert_status "Open redirect guard /zh///evil.example" "301|302|400|404" --path-as-is "${BASE}/zh///evil.example"
+
+          assert_status "POST / -> 405" "405" -X POST "${BASE}/"
+          assert_status "POST /api/posts.json -> 405" "405" -X POST "${BASE}/api/posts.json"
+          assert_status "PUT /rss.xml -> 405" "405" -X PUT "${BASE}/rss.xml"
+
+          # Verify server is still healthy after malformed requests
+          assert_status "Post-fuzz health check GET /" "200" "${BASE}/"
+
+          # 3. Graceful SIGTERM shutdown & LeakSanitizer verification
+          echo "Sending SIGTERM to PID ${SERVER_PID}..."
+          kill -TERM "${SERVER_PID}"
+
+          EXIT_CODE=0
+          WAIT_OK=0
+          for _ in $(seq 1 60); do
+            if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+              WAIT_OK=1
+              break
+            fi
+            sleep 0.25
+          done
+
+          if [ "${WAIT_OK}" -ne 1 ]; then
+            echo "::error::Server did not terminate cleanly after SIGTERM"
+            cat "${LOG_FILE}"
+            exit 1
+          fi
+
+          wait "${SERVER_PID}" || EXIT_CODE=$?
+          trap - EXIT
+
+          echo "--- Server log ---"
+          cat "${LOG_FILE}"
+          echo "------------------"
+          echo "Server exit code: ${EXIT_CODE}"
+
+          if [ "${EXIT_CODE}" -ne 0 ]; then
+            echo "::error::Server exited with non-zero status ${EXIT_CODE} (possible ASan/UBSan/LSan failure)"
+            exit "${EXIT_CODE}"
+          fi
+
+          if grep -Eq 'ERROR: (AddressSanitizer|LeakSanitizer)|runtime error:' "${LOG_FILE}"; then
+            echo "::error::Sanitizer reported memory/UB error(s)"
+            exit 1
+          fi
+
+  tsan:
+    name: TSan (Concurrent Load + Hot Reload)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build ./blog with TSan
+        run: |
+          set -euo pipefail
+          EXTRA_LDFLAGS=""
+          if ! grep -q "define FIO_NO_TLS" src/fio_runtime.h; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libssl-dev
+            EXTRA_LDFLAGS="-lssl -lcrypto"
+          fi
+
+          make clean
+          make \
+            CFLAGS="-std=c11 -O1 -g -fno-omit-frame-pointer -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -MMD -MP -Isrc -Ithird_party -Ithird_party/md4c -fsanitize=thread" \
+            LDFLAGS="-fsanitize=thread -lpthread -lm ${EXTRA_LDFLAGS}"
+
+      - name: Run concurrent requests (-t 4) with content/posts/ hot-reload
+        env:
+          TSAN_OPTIONS: "halt_on_error=0:second_deadlock_stack=1:history_size=7:exitcode=66"
+        run: |
+          set -euo pipefail
+
+          PORT=18081
+          BASE="http://127.0.0.1:${PORT}"
+          LOG_FILE="tsan.log"
+
+          # Ensure hot-reload is active (no --no-reload and BLOG_NO_RELOAD unset)
+          unset BLOG_NO_RELOAD BLOG_ENV || true
+
+          # Disable ASLR for this process via setarch -R to avoid Linux 6.6+ high-entropy
+          # mmap layout incompatibility with ThreadSanitizer on ubuntu-latest.
+          setarch "$(uname -m)" -R ./blog -b 127.0.0.1 -p "${PORT}" -t 4 > "${LOG_FILE}" 2>&1 &
+          SERVER_PID=$!
+
+          WORKER_PIDS=()
+          cleanup() {
+            for pid in "${WORKER_PIDS[@]:-}"; do
+              kill -KILL "${pid}" 2>/dev/null || true
+            done
+            if kill -0 "${SERVER_PID}" 2>/dev/null; then
+              kill -KILL "${SERVER_PID}" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+
+          # Wait for server to listen
+          READY=0
+          for _ in $(seq 1 60); do
+            if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+              echo "::error::TSan server exited prematurely during startup"
+              cat "${LOG_FILE}"
+              exit 1
+            fi
+            if curl -sf -o /dev/null "${BASE}/"; then
+              READY=1
+              break
+            fi
+            sleep 0.25
+          done
+          if [ "${READY}" -ne 1 ]; then
+            echo "::error::TSan server did not become ready in time"
+            cat "${LOG_FILE}"
+            exit 1
+          fi
+
+          # Pick an existing post file in content/posts/ to touch for hot-reload
+          TOUCH_TARGET=$(find content/posts -maxdepth 1 -name '*.md' | sort | head -n 1)
+          if [ -z "${TOUCH_TARGET}" ]; then
+            echo "::error::No markdown files found in content/posts/"
+            exit 1
+          fi
+          echo "Hot-reload target: ${TOUCH_TARGET}"
+
+          # Launch 8 concurrent request workers while server runs with -t 4
+          STOP_FILE="/tmp/tsan_stop"
+          rm -f "${STOP_FILE}"
+          URLS=(
+            "${BASE}/"
+            "${BASE}/en/"
+            "${BASE}/hello-facil-chiri/"
+            "${BASE}/rss.xml"
+            "${BASE}/atom.xml"
+            "${BASE}/api/posts.json"
+            "${BASE}/?lang=en"
+          )
+
+          for w in $(seq 1 8); do
+            (
+              i=0
+              while [ ! -f "${STOP_FILE}" ]; do
+                url="${URLS[$(( (i + w) % ${#URLS[@]} ))]}"
+                curl -sS -o /dev/null --max-time 5 "${url}" || true
+                i=$((i + 1))
+              done
+            ) &
+            WORKER_PIDS+=($!)
+          done
+
+          # Trigger multiple hot-reloads during concurrent traffic.
+          # Wait >1s between touches so both blog_store_maybe_reload's 1000ms debounce
+          # and stat.st_mtime (1s granularity) advance cleanly.
+          for round in 1 2 3 4; do
+            sleep 1.5
+            echo "Hot-reload trigger round ${round}: touch ${TOUCH_TARGET}"
+            touch "${TOUCH_TARGET}"
+          done
+          sleep 2
+
+          # Stop request workers
+          touch "${STOP_FILE}"
+          for pid in "${WORKER_PIDS[@]}"; do
+            wait "${pid}" || true
+          done
+          WORKER_PIDS=()
+
+          # Graceful shutdown
+          echo "Sending SIGTERM to TSan server PID ${SERVER_PID}..."
+          kill -TERM "${SERVER_PID}"
+
+          EXIT_CODE=0
+          WAIT_OK=0
+          for _ in $(seq 1 80); do
+            if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+              WAIT_OK=1
+              break
+            fi
+            sleep 0.25
+          done
+
+          if [ "${WAIT_OK}" -ne 1 ]; then
+            echo "::error::TSan server did not exit cleanly after SIGTERM"
+            cat "${LOG_FILE}"
+            exit 1
+          fi
+
+          wait "${SERVER_PID}" || EXIT_CODE=$?
+          trap - EXIT
+
+          echo "--- TSan server log ---"
+          cat "${LOG_FILE}"
+          echo "-----------------------"
+          echo "TSan server exit code: ${EXIT_CODE}"
+
+          if ! grep -q "hot-reloading blog" "${LOG_FILE}"; then
+            echo "::error::Hot-reload was never triggered during TSan run"
+            exit 1
+          fi
+
+          if [ "${EXIT_CODE}" -ne 0 ]; then
+            echo "::error::TSan server exited with non-zero status ${EXIT_CODE}"
+            exit "${EXIT_CODE}"
+          fi
+
+          if grep -Eq 'WARNING: ThreadSanitizer|SUMMARY: ThreadSanitizer' "${LOG_FILE}"; then
+            echo "::error::ThreadSanitizer detected Data Race(s)"
+            exit 1
+          fi

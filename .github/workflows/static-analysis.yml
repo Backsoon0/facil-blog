@@ -1,0 +1,135 @@
+name: Static Analysis (GCC / Clang-Tidy / Cppcheck)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gcc-analyzer:
+    name: GCC -fanalyzer & Format Security
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure TLS headers if built-in TLS is enabled
+        run: |
+          if ! grep -q "define FIO_NO_TLS" src/fio_runtime.h; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libssl-dev
+          fi
+
+      - name: Run GCC -fanalyzer on src/ (excluding third_party/)
+        run: |
+          set -euo pipefail
+          gcc --version
+
+          # Exclude src/fio_runtime.c because it solely instantiates third_party/fio-stl.h
+          # via FIO_EXTERN_COMPLETE (140k+ lines of third-party code).
+          mapfile -t SRC_FILES < <(find src -maxdepth 1 -name '*.c' ! -name 'fio_runtime.c' | sort)
+          echo "Analyzing: ${SRC_FILES[*]}"
+
+          ANALYZER_LOG="gcc-analyzer.log"
+          : > "${ANALYZER_LOG}"
+
+          for f in "${SRC_FILES[@]}"; do
+            echo "::group::GCC -fanalyzer ${f}"
+            gcc \
+              -std=c11 -O2 \
+              -Wall -Wextra -Wno-unused-function -Wno-unused-parameter \
+              -fanalyzer -Wformat=2 -Wformat-security -Werror=format-security \
+              -Isrc -isystem third_party -isystem third_party/md4c \
+              -c "${f}" -o /dev/null 2>&1 | tee -a "${ANALYZER_LOG}"
+            echo "::endgroup::"
+          done
+
+          # Fail if GCC -fanalyzer reports any diagnostic directly inside src/
+          if grep -E '^src/[^.]+\.[ch]:[0-9]+:.*\[-Wanalyzer-' "${ANALYZER_LOG}"; then
+            echo "::error::GCC -fanalyzer detected issue(s) in src/"
+            exit 1
+          fi
+
+  clang-tidy:
+    name: Clang-Tidy (src/)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install clang-tidy
+        run: |
+          sudo apt-get update
+          PKGS="clang-tidy"
+          if ! grep -q "define FIO_NO_TLS" src/fio_runtime.h; then
+            PKGS="${PKGS} libssl-dev"
+          fi
+          sudo apt-get install -y --no-install-recommends ${PKGS}
+
+      - name: Run clang-tidy on src/ (excluding third_party/)
+        run: |
+          set -euo pipefail
+          clang-tidy --version
+
+          mapfile -t SRC_FILES < <(find src -maxdepth 1 -name '*.c' ! -name 'fio_runtime.c' | sort)
+          echo "Analyzing: ${SRC_FILES[*]}"
+
+          clang-tidy \
+            --header-filter='(^|/)src/' \
+            --checks='-*,bugprone-*,cert-*,clang-analyzer-*,security-*,-bugprone-easily-swappable-parameters' \
+            "${SRC_FILES[@]}" \
+            -- \
+            -std=c11 -Isrc -isystem third_party -isystem third_party/md4c
+
+  cppcheck:
+    name: Cppcheck (src/)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install cppcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cppcheck
+
+      - name: Run cppcheck on src/ (excluding third_party/)
+        run: |
+          set -euo pipefail
+          cppcheck --version
+
+          CPPCHECK_LOG="cppcheck.log"
+          # Analyze only src/, excluding third_party/ and src/fio_runtime.c (fio-stl.h wrapper)
+          cppcheck \
+            --enable=warning,performance,portability,style \
+            --std=c11 \
+            --language=c \
+            --inline-suppr \
+            --suppress=missingIncludeSystem \
+            --suppress=unusedFunction \
+            --suppress='*:third_party/*' \
+            -i third_party \
+            -i src/fio_runtime.c \
+            -I src \
+            --template='[{file}:{line}] ({severity}) {id}: {message}' \
+            src/ 2>&1 | tee "${CPPCHECK_LOG}"
+
+          # Fail on error/warning severity findings inside src/
+          if grep -E '^\[src/.*\] \((error|warning)\)' "${CPPCHECK_LOG}"; then
+            echo "::error::Cppcheck reported error/warning findings in src/"
+            exit 1
+          fi
