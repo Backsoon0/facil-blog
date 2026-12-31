@@ -68,8 +68,8 @@ def minify_css(src: str) -> str:
         seg = tokens[idx]
         # Preserve spaces around + and - inside calc() by NOT stripping around +/- globally
         seg = re.sub(r"\s*([{}:;,>~])\s*", r"\1", seg)
-        # Keep space after `and`/`not`/`or` before `(` in @media/@supports!
-        seg = re.sub(r"\b(and|not|or)\(", r"\1 (", seg)
+        # Keep space after `and`/`not`/`or` before `(` in @media/@supports (never in `:not(`)
+        seg = re.sub(r"(?<!:)\b(and|not|or)\(", r"\1 (", seg)
         # Remove trailing semicolon before closing brace
         seg = seg.replace(";}", "}")
         tokens[idx] = seg
