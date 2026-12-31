@@ -474,13 +474,34 @@ static char *append_footer(char *out,
   return out;
 }
 
-static char *append_html_tail(char *out, const blog_snapshot_s *snap, int load_katex) {
+static char *append_back_to_top(char *out, const i18n_strings_s *tr) {
+  out = BSTR_LIT(out, "<button type=\"button\" id=\"back-to-top\" class=\"back-to-top\" "
+                      "aria-hidden=\"true\" tabindex=\"-1\" aria-label=\"");
+  out = bstr_append_html_esc_cstr(out, tr->back_to_top);
+  out = BSTR_LIT(out, "\" title=\"");
+  out = bstr_append_html_esc_cstr(out, tr->back_to_top);
+  out = BSTR_LIT(
+      out,
+      "\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" "
+      "xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\">"
+      "<path d=\"M8 12.5V3.5M8 3.5L4 7.5M8 3.5L12 7.5\" stroke=\"currentColor\" "
+      "stroke-width=\"1.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path>"
+      "</svg></button>\n");
+  return out;
+}
+
+static char *append_html_tail(char *out,
+                              const blog_snapshot_s *snap,
+                              blog_lang_e lang,
+                              int load_katex) {
+  const i18n_strings_s *tr = i18n_get(lang);
   char ver_buf[24];
   snprintf(ver_buf,
            sizeof(ver_buf),
            "%08llx",
            (unsigned long long)(snap->signature & 0xFFFFFFFFULL));
   out = BSTR_LIT(out, "</div>\n");
+  out = append_back_to_top(out, tr);
   if (load_katex) {
     out = BSTR_LIT(out, "<script src=\"/vendor/katex/katex.min.js?v=");
     out = BSTR_CSTR(out, ver_buf);
@@ -583,7 +604,7 @@ char *render_home_page(const blog_snapshot_s *snap, blog_lang_e lang) {
   out = BSTR_LIT(out, "</main>\n<div>\n");
   out = append_footer(out, cfg, lang, other_path);
   out = BSTR_LIT(out, "</div>\n</div>\n");
-  out = append_html_tail(out, snap, 0);
+  out = append_html_tail(out, snap, lang, 0);
   return out;
 }
 
@@ -674,7 +695,7 @@ char *render_post_page(const blog_snapshot_s *snap,
   out = BSTR_LIT(out, "\n</article>\n</div>\n</main>\n");
   out = append_footer(out, cfg, lang, other_path);
   out = BSTR_LIT(out, "</div>\n");
-  out = append_html_tail(out, snap, use_katex);
+  out = append_html_tail(out, snap, lang, use_katex);
   return out;
 }
 
@@ -707,7 +728,7 @@ char *render_404_page(const blog_snapshot_s *snap, blog_lang_e lang) {
   out = BSTR_LIT(out, "</p>\n</main>\n<div>\n");
   out = append_footer(out, cfg, lang, other_path);
   out = BSTR_LIT(out, "</div>\n</div>\n");
-  out = append_html_tail(out, snap, 0);
+  out = append_html_tail(out, snap, lang, 0);
   return out;
 }
 

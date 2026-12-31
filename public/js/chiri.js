@@ -47,6 +47,43 @@
     }, { passive: true });
   }
 
+  /* 2b. Floating Back-to-Top button */
+  function initBackToTop() {
+    const btn = document.getElementById('back-to-top');
+    if (!btn || btn.dataset.bound) return;
+    btn.dataset.bound = '1';
+
+    const threshold = 240;
+    let visible = false;
+    let ticking = false;
+
+    function update() {
+      const next = window.scrollY >= threshold;
+      if (next !== visible) {
+        visible = next;
+        btn.classList.toggle('visible', visible);
+        btn.setAttribute('aria-hidden', visible ? 'false' : 'true');
+        btn.tabIndex = visible ? 0 : -1;
+      }
+      ticking = false;
+    }
+
+    update();
+    window.addEventListener('scroll', function () {
+      if (!ticking) {
+        ticking = true;
+        requestAnimationFrame(update);
+      }
+    }, { passive: true });
+
+    btn.addEventListener('click', function (e) {
+      e.preventDefault();
+      const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      window.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
+      if (e.detail) btn.blur();
+    });
+  }
+
   /* 3. BackButton dynamic fixed positioning (exact Chiri math) */
   function initBackButton(cfg) {
     const button = document.querySelector('.back-button');
@@ -814,6 +851,7 @@
     registerChiriComponents();
     initThemeToggle();
     initGradientMask();
+    initBackToTop();
     initBackButton(cfg);
     initToc(cfg);
     initCodeHighlight();
