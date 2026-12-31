@@ -310,6 +310,48 @@ header a {
   margin-bottom: 1.25rem;
 }
 
+.about.prose * {
+  margin: 0;
+  padding: 0;
+  font-size: var(--font-size-m);
+}
+
+.about.prose p {
+  line-height: 1.75;
+  margin: 1.75em 0;
+}
+
+.about.prose strong,
+.about.prose b {
+  font-weight: var(--font-weight-bold);
+}
+
+.about.prose em {
+  font-family: var(--serif);
+  font-style: italic;
+  letter-spacing: 0;
+}
+
+.about.prose a {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--text-tertiary);
+  transition: text-decoration-color 0.2s ease-out;
+}
+
+.about.prose a:hover {
+  color: var(--text-primary);
+  text-decoration-color: var(--text-primary);
+}
+
+.about.prose code {
+  font-family: var(--mono);
+  font-size: 0.875em;
+  background: var(--code-bg);
+  padding: 0.125em 0.35em;
+  border-radius: 0.25rem;
+}
+
 /* Post List */
 .post-list {
   padding: 0;

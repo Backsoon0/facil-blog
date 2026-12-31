@@ -36,7 +36,7 @@ static void json_read_bool(FIOBJ root, const char *path, bool *out) {
 
 static void json_read_width(FIOBJ root, const char *path, double *out) {
   FIOBJ v = fiobj_json_find(root, FIO_STR_INFO1((char *)path));
-  if (FIOBJ_IS_NULL(v))
+  if (FIOBJ_IS_INVALID(v) || FIOBJ_TYPE_IS(v, FIOBJ_T_NULL))
     return;
   double val = 0.0;
   if (FIOBJ_TYPE_IS(v, FIOBJ_T_STRING)) {

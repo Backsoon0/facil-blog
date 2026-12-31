@@ -39,7 +39,7 @@ steps:
       - --max-instances=2
       - --timeout=30
       - --allow-unauthenticated
-      - --update-env-vars=THREADS=1
+      - --update-env-vars=THREADS=1,BLOG_NO_RELOAD=1
       - --quiet
 
 images:
