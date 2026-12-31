@@ -1,0 +1,14 @@
+{
+  "https://facil.io/": {
+    "title": "facil.io — The C Web Application Framework",
+    "description": "High-performance event-driven C networking and HTTP/WebSocket framework with single-header C Server Toolbox Library (fio-stl).",
+    "siteName": "facil.io",
+    "image": "/images/minimal-architecture.jpg"
+  },
+  "https://github.com/the3ash/astro-chiri": {
+    "title": "the3ash/astro-chiri — Minimal blog theme for Astro",
+    "description": "A calm and dustless minimalist blog theme focused on typography, whitespace, and reading experience.",
+    "siteName": "github.com",
+    "image": "/images/vintage-typewriter.jpg"
+  }
+}
