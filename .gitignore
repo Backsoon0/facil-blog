@@ -6,4 +6,7 @@ build/
 *.exe
 blog
 .DS_Store
+# Runtime static compression caches (facil.io compress_static)
+*.br
+*.gz
 .impeccable/
