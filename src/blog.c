@@ -174,6 +174,8 @@ static char *strip_html_text(const char *html, size_t len) {
 
 /* Generate URL-safe heading ID supporting both Latin and UTF-8 (CJK) headings */
 static char *slugify_heading(const char *text, size_t fallback_index) {
+  if (!text)
+    text = "";
   size_t len = strlen(text);
   char *id = (char *)malloc(len * 2 + 32);
   if (!id)
@@ -228,10 +230,14 @@ static char *inject_heading_ids_and_toc(const char *raw_html,
       if (close_pos && close_pos < raw_html + raw_len) {
         size_t content_len = (size_t)(close_pos - content_start);
         char *plain = strip_html_text(content_start, content_len);
+        if (!plain) {
+          result = fio_bstr_write(result, raw_html + i, 1);
+          i++;
+          continue;
+        }
         char *base_id = slugify_heading(plain, toc_count + 1);
-        if (!plain || !base_id) {
+        if (!base_id) {
           free(plain);
-          free(base_id);
           result = fio_bstr_write(result, raw_html + i, 1);
           i++;
           continue;
@@ -843,7 +849,7 @@ Public Store API
 
 void blog_store_init(blog_store_s *store, const char *config_path, int no_reload) {
   memset(store, 0, sizeof(*store));
-  store->lock = FIO_LOCK_INIT;
+  fio_thread_mutex_init(&store->lock);
   store->no_reload = no_reload ? 1 : 0;
   if (config_path) {
     snprintf(store->config_path, sizeof(store->config_path), "%s", config_path);
@@ -870,10 +876,11 @@ static char *load_about_markdown(const char *path) {
 }
 
 void blog_store_destroy(blog_store_s *store) {
-  fio_lock(&store->lock);
+  fio_thread_mutex_lock(&store->lock);
   blog_snapshot_s *old = store->current;
   store->current = NULL;
-  fio_unlock(&store->lock);
+  fio_thread_mutex_unlock(&store->lock);
+  fio_thread_mutex_destroy(&store->lock);
   if (old && fio_atomic_sub_fetch(&old->refcount, 1) == 0)
     blog_snapshot_free(old);
 }
@@ -1014,11 +1021,11 @@ int blog_store_reload(blog_store_s *store) {
   build_slug_table(snap);
   prerender_snapshot(snap);
 
-  fio_lock(&store->lock);
+  fio_thread_mutex_lock(&store->lock);
   blog_snapshot_s *old = store->current;
   store->current = snap;
   store->last_check_ms = fio_time_milli();
-  fio_unlock(&store->lock);
+  fio_thread_mutex_unlock(&store->lock);
 
   if (old && fio_atomic_sub_fetch(&old->refcount, 1) == 0)
     blog_snapshot_free(old);
@@ -1035,7 +1042,7 @@ void blog_store_maybe_reload(blog_store_s *store) {
     return;
 
   int64_t now = fio_time_milli();
-  fio_lock(&store->lock);
+  fio_thread_mutex_lock(&store->lock);
   int should_check =
       (!store->reloading && store->current && (now - store->last_check_ms >= 1000));
   uint64_t cur_sig = 0;
@@ -1048,7 +1055,7 @@ void blog_store_maybe_reload(blog_store_s *store) {
     store->last_check_ms = now;
     store->reloading = 1;
   }
-  fio_unlock(&store->lock);
+  fio_thread_mutex_unlock(&store->lock);
 
   if (!should_check)
     return;
@@ -1061,19 +1068,19 @@ void blog_store_maybe_reload(blog_store_s *store) {
     blog_store_reload(store);
   }
 
-  fio_lock(&store->lock);
+  fio_thread_mutex_lock(&store->lock);
   store->reloading = 0;
-  fio_unlock(&store->lock);
+  fio_thread_mutex_unlock(&store->lock);
 }
 
 const blog_snapshot_s *blog_store_acquire(blog_store_s *store) {
   if (store->no_reload)
     return store->current;
-  fio_lock(&store->lock);
+  fio_thread_mutex_lock(&store->lock);
   blog_snapshot_s *snap = store->current;
   if (snap)
     fio_atomic_add(&snap->refcount, 1);
-  fio_unlock(&store->lock);
+  fio_thread_mutex_unlock(&store->lock);
   return snap;
 }
 

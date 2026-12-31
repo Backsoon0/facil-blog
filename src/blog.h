@@ -90,7 +90,7 @@ typedef struct blog_snapshot_s {
 } blog_snapshot_s;
 
 typedef struct blog_store_s {
-  fio_lock_i lock;
+  fio_thread_mutex_t lock;
   char config_path[256];
   int no_reload;
   blog_snapshot_s *current;

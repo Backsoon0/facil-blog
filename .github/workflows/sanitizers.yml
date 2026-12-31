@@ -214,10 +214,17 @@ jobs:
             LDFLAGS="-fsanitize=thread -lpthread -lm ${EXTRA_LDFLAGS}"
 
       - name: Run concurrent requests (-t 4) with content/posts/ hot-reload
-        env:
-          TSAN_OPTIONS: "halt_on_error=0:second_deadlock_stack=1:history_size=7:exitcode=66"
         run: |
           set -euo pipefail
+
+          # Suppress known TSan false positives strictly inside third_party/fio-stl.h
+          # (fio_trylock uses FIO___TSAN_AVOID which hides facil.io spinlock acquire
+          # edges from TSan). Using race_top keeps all races in src/ unsuppressed.
+          TSAN_SUPP="/tmp/tsan.supp"
+          cat > "${TSAN_SUPP}" <<'EOF'
+          race_top:third_party/fio-stl.h
+          EOF
+          export TSAN_OPTIONS="halt_on_error=0:second_deadlock_stack=1:history_size=7:exitcode=66:suppressions=${TSAN_SUPP}"
 
           PORT=18081
           BASE="http://127.0.0.1:${PORT}"
