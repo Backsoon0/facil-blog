@@ -1,0 +1,9 @@
+# Build artifacts
+build/
+*.o
+*.d
+*.obj
+*.exe
+blog
+.DS_Store
+.impeccable/
