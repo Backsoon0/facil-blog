@@ -1,0 +1,49 @@
+# Optional Cloud Build pipeline: build image -> push to Artifact Registry -> deploy to Cloud Run
+# Usage (manual):
+#   gcloud builds submit --config=cloudbuild.yaml --project=<PROJECT_ID> --region=<REGION> \
+#     --substitutions=_REGION=<REGION>,_SERVICE=facil-blog,_REPO=<AR_REPO>,_TAG=v1
+substitutions:
+  _REGION: asia-southeast1
+  _SERVICE: facil-blog
+  _REPO: cloud-run-source-deploy
+  _TAG: latest
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -t
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${_TAG}
+      - .
+
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${_TAG}
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${_TAG}
+      - --region=${_REGION}
+      - --port=8080
+      - --cpu=1
+      - --memory=256Mi
+      - --cpu-throttling
+      - --cpu-boost
+      - --concurrency=80
+      - --min-instances=0
+      - --max-instances=2
+      - --timeout=30
+      - --allow-unauthenticated
+      - --update-env-vars=THREADS=1
+      - --quiet
+
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${_TAG}
+
+options:
+  logging: CLOUD_LOGGING_ONLY

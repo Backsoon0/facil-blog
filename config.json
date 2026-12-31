@@ -1,6 +1,6 @@
 {
   "site": {
-    "website": "http://localhost:3000",
+    "website": "https://facil-blog.cloud.run",
     "title": "CHIRI",
     "titleEn": "CHIRI",
     "author": "Your Name",

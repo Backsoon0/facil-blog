@@ -1,0 +1,29 @@
+# Exclude local VCS, build outputs, and caches when running `gcloud run deploy --source .`
+.git
+.gitignore
+.vscode/
+.idea/
+.impeccable/
+.DS_Store
+Thumbs.db
+
+# Local build artifacts (exclude nested Windows *.o/*.d)
+build/
+*.o
+**/*.o
+*.d
+**/*.d
+*.obj
+**/*.obj
+*.exe
+**/*.exe
+blog
+
+# Runtime static compression caches (facil.io compress_static)
+*.br
+**/*.br
+*.gz
+**/*.gz
+
+# Agent config
+GEMINI.md
