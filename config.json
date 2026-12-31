@@ -1,0 +1,36 @@
+{
+  "site": {
+    "website": "http://localhost:3000",
+    "title": "CHIRI",
+    "titleEn": "CHIRI",
+    "author": "Your Name",
+    "description": "一处安静、克制的个人写作空间，由 C 语言 facil.io 框架驱动。",
+    "descriptionEn": "A calm, minimalist personal blog powered by facil.io in C.",
+    "language": "zh-CN"
+  },
+  "general": {
+    "contentWidth": "35rem",
+    "centeredLayout": true,
+    "themeToggle": true,
+    "postListDottedDivider": false,
+    "footer": true,
+    "fadeAnimation": true
+  },
+  "date": {
+    "dateFormat": "YYYY-MM-DD",
+    "dateSeparator": ".",
+    "dateOnRight": true
+  },
+  "post": {
+    "readingTime": true,
+    "toc": true,
+    "copyCode": true,
+    "imageViewer": true,
+    "linkCard": true,
+    "katex": true
+  },
+  "paths": {
+    "contentDir": "content",
+    "publicDir": "public"
+  }
+}

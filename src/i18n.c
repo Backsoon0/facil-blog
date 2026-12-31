@@ -1,0 +1,57 @@
+#include "i18n.h"
+
+#include <ctype.h>
+
+static const i18n_strings_s I18N_ZH = {
+    .code = "zh",
+    .html_lang = "zh-CN",
+    .other_code = "en",
+    .switch_label = "EN",
+    .switch_title = "Switch to English",
+    .theme_aria = "切换深浅主题",
+    .back_index = "首页",
+    .toc_aria = "文章目录",
+    .back_to_top = "回到顶部",
+    .reading_fmt = "约 %d 分钟阅读",
+    .copy_code = "复制代码",
+    .not_found_title = "404",
+    .not_found_text = "页面未找到…",
+    .empty_posts = "暂无文章。",
+    .powered_prefix = "由 ",
+    .powered_suffix = " 驱动",
+};
+
+static const i18n_strings_s I18N_EN = {
+    .code = "en",
+    .html_lang = "en-US",
+    .other_code = "zh",
+    .switch_label = "中文",
+    .switch_title = "切换到中文",
+    .theme_aria = "Toggle light / dark theme",
+    .back_index = "index",
+    .toc_aria = "Table of contents",
+    .back_to_top = "Back to top",
+    .reading_fmt = "%d min read",
+    .copy_code = "Copy code",
+    .not_found_title = "404",
+    .not_found_text = "Page Not Found…",
+    .empty_posts = "No posts yet.",
+    .powered_prefix = "Powered by ",
+    .powered_suffix = "",
+};
+
+const i18n_strings_s *i18n_get(blog_lang_e lang) {
+  return (lang == BLOG_LANG_EN) ? &I18N_EN : &I18N_ZH;
+}
+
+blog_lang_e i18n_parse_lang(const char *s, size_t len, blog_lang_e fallback) {
+  if (!s || len < 2)
+    return fallback;
+  char c0 = (char)tolower((unsigned char)s[0]);
+  char c1 = (char)tolower((unsigned char)s[1]);
+  if (c0 == 'e' && c1 == 'n')
+    return BLOG_LANG_EN;
+  if (c0 == 'z' && c1 == 'h')
+    return BLOG_LANG_ZH;
+  return fallback;
+}
