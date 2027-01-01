@@ -153,10 +153,27 @@
 .prose .table-wrapper {
   position: relative;
   margin: 1.75em 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
 }
 
-.prose .table-wrapper > table {
+.prose .table-scroll {
+  overflow-x: auto;
+  width: 100%;
+  -webkit-overflow-scrolling: touch;
+}
+
+.prose .table-wrapper table {
+  display: table;
+  width: 100%;
   margin: 0;
+  border: none;
+  border-radius: 0;
+}
+
+.prose .table-wrapper th:last-child {
+  padding-right: 2.6rem;
 }
 
 .table-expand-btn {

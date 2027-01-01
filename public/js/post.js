@@ -367,7 +367,18 @@
       }
     }, { signal: signal });
 
-    if (typeof addCleanup === 'function') addCleanup(closeViewer);
+    if (typeof addCleanup === 'function') {
+      addCleanup(function () {
+        closeViewer();
+        if (viewer) {
+          viewer.remove();
+          viewer = null;
+          bodyEl = null;
+          closeBtn = null;
+          titleEl = null;
+        }
+      });
+    }
 
     tables.forEach(function (table) {
       if (table.closest('.table-wrapper') || table.dataset.expandInit) return;
@@ -375,8 +386,11 @@
 
       const wrapper = document.createElement('div');
       wrapper.className = 'table-wrapper';
+      const scroll = document.createElement('div');
+      scroll.className = 'table-scroll';
       table.parentNode.insertBefore(wrapper, table);
-      wrapper.appendChild(table);
+      scroll.appendChild(table);
+      wrapper.appendChild(scroll);
 
       const btn = document.createElement('button');
       btn.type = 'button';
