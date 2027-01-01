@@ -21,7 +21,7 @@ SRCS := src/fio_runtime.c src/i18n.c src/util.c src/config.c src/embed.c src/mar
 OBJS := $(SRCS:.c=.o)
 DEPS := $(OBJS:.o=.d)
 
-.PHONY: all run minify clean
+.PHONY: all run clean
 
 all: $(TARGET)
 
@@ -32,9 +32,6 @@ $(TARGET): $(OBJS)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 -include $(DEPS)
-
-minify:
-	python scripts/minify.py
 
 run: $(TARGET)
 	./$(TARGET) -p 3000 -v

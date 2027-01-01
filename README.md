@@ -25,11 +25,11 @@
   - `md4c` 原生解析 `$...$` 与 `$$...$$`，仅在含公式的文章按需加载本地 `public/vendor/katex/` 资源（零 CDN 依赖）。
 - **悬停预加载与无刷新转场**：悬停/聚焦站内链接提前缓存 HTML，点击时结合 View Transitions API 平滑替换页面内容并按需加载 `post.css` 与 KaTeX，阅读切换接近 SPA 手感。
 - **站内即时搜索弹窗（`<chiri-search>`）**：通过顶栏搜索按钮或 `Ctrl/Cmd+K`、`/` 快捷键唤起，直接消费 `/api/posts.json` 与 `/en/api/posts.json`，支持多词过滤、关键词高亮与全键盘导航。
-- **构建期 C 预渲染与按需拆分 JS**：
+- **构建期 C 预渲染与按需拆分 CSS/JS**：
   - 代码单色语法高亮、复制代码外层按钮、`<chiri-callout>`、`<chiri-tabs>` 静态结构与图片 `<figure><figcaption>` 均在 C 端快照构建期完成预渲染（客户端零 CPU、零首屏抖动）。
-  - 前端脚本按功能拆分为核心包（`chiri.js`）与按需模块（`post` / `lightbox` / `embeds` / `footnotes` / `widgets` / `search` 懒加载 / `hmr` 仅开发模式），由 C 后端按每篇文章实际内容精准注入。
+  - 样式与脚本均按页面与特性拆分：首屏仅加载 `fonts.css` + `global.css` + `chiri.js`，文章页按需注入 `post.css` / `post-extras.css` 及对应脚本模块，搜索框（`search.css`/`search.js`）、图片灯箱（`lightbox.css`）与音乐播放器（`music.css`/`music.js`）仅在首次交互时懒加载。
 - **静态资源预压缩与 WebSocket 自动热更新**：
-  - `scripts/minify.py` 可将 `public/css/` 与 `public/js/` 下的源码压缩为 `*.min.css` / `*.min.js`；运行时在压缩文件存在且不旧于源文件时优先使用，否则自动回退源文件。
+  - `facil.io` 原生 `compress_static` 自动按请求生成并缓存静态资源的 `.br` / `.gz` 压缩版本，无需维护额外的手工压缩脚本与 `.min.*` 副产物。
   - 开发模式内置定时器检查 `config.json`、`content/` 及前端资源变更，重建快照后通过 `facil.io` 原生 WebSocket（`/__hmr` + Pub/Sub）推送至浏览器并原位无刷新更新正文（保留滚动位置）；生产模式（`--no-reload` 或环境变量）完全关闭轮询与 `/__hmr` 端点，保持读取路径无锁。
 
 ## 目录结构
@@ -37,20 +37,18 @@
 ```text
 ├── .github/workflows/       # 安全审计与质量 CI（CodeQL / Gitleaks / Sanitizers / Static Analysis / Trivy）
 ├── config.json              # 站点配置（标题、作者、宽度、日期格式、ogImage、功能开关等）
-├── Makefile                 # GNU Make 构建、压缩（minify）、运行与清理脚本
+├── Makefile                 # GNU Make 构建、运行与清理脚本
 ├── CMakeLists.txt           # CMake 构建配置
 ├── Dockerfile               # 多阶段镜像构建（gcc:13-bookworm -> debian:bookworm-slim）
 ├── cloudbuild.yaml          # 可选的 Cloud Build -> Artifact Registry -> Cloud Run 部署流水线
 ├── .dockerignore            # Docker 构建上下文排除列表
 ├── .gcloudignore            # gcloud run deploy --source 排除列表
-├── scripts/
-│   └── minify.py            # 零依赖 CSS / JS 压缩脚本（可选使用 node --check 校验 JS）
 ├── content/
 │   ├── about.md / .en.md    # 中英文首页简介
 │   ├── link-cards.json      # ::link 链接卡片元数据缓存
 │   └── posts/               # Markdown 博客文章（文件名即 URL slug，*.en.md 为英文版）
 ├── public/
-│   ├── css/                 # Chiri 样式表（fonts / global / post 及其 .min.css）
+│   ├── css/                 # Chiri 样式表（fonts / global / post / post-extras / lightbox / search / bangumi / music）
 │   ├── js/                  # 核心运行时与按需分包（chiri / post / lightbox / embeds / footnotes / widgets / search / hmr）
 │   ├── fonts/               # Inter & Besley-Italic 字体
 │   ├── images/              # CC0 摄影素材与文章配图
@@ -71,7 +69,7 @@
     └── md4c/                # MIT 协议 C 语言 Markdown 解析器
 ```
 
-## 构建、压缩与运行
+## 构建与运行
 
 ### 方式一：GNU Make（Windows MinGW64 / Linux / macOS）
 
@@ -92,18 +90,6 @@ cmake --build build --config Release
 ```
 
 > 默认禁用内置 TLS / OpenSSL 自动检测（`FIO_NO_TLS=1`）。若确需让二进制直接提供 TLS，请在编译选项中传入 `-DBLOG_ENABLE_TLS`。
-
-### 静态资源压缩（`scripts/minify.py`）
-
-修改 `public/css/` 或 `public/js/` 下的源文件后，可运行零依赖压缩脚本生成或更新对应的 `*.min.css` 与 `*.min.js`：
-
-```bash
-make minify              # 等价于 python scripts/minify.py
-```
-
-- **CSS 压缩**：移除注释与多余空白，保留引号字符串、`calc()`/`color-mix()` 的 `+`/`-` 间距以及 `@media`/`@supports` 中 `and`/`not`/`or` 与 `(` 之间的空格（不影响 `:not(`），并移除 `}` 前多余的分号。
-- **JS 压缩**：基于词法扫描保留字符串、模板字符串、正则字面量与 ASI 必需换行；若系统安装了 `node`，会自动执行 `node --check` 校验语法。
-- **可选依赖**：即使不运行此脚本或环境未安装 Python，站点仍可正常构建和运行，服务端会自动回退加载未压缩的源文件。
 
 启动后访问：`http://localhost:3000/`（英文版：`http://localhost:3000/en/`）
 
