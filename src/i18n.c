@@ -27,6 +27,9 @@ static const i18n_strings_s I18N_ZH = {
     .bangumi_title = "追番记录",
     .bangumi_desc = "我的 Bangumi 追番记录",
     .music_aria = "音乐播放器",
+    .license_author = "作者",
+    .license_label = "许可协议",
+    .license_note = "除特别声明外，本站文章均采用 ",
 };
 
 static const i18n_strings_s I18N_EN = {
@@ -54,6 +57,9 @@ static const i18n_strings_s I18N_EN = {
     .bangumi_title = "Anime",
     .bangumi_desc = "My anime tracking list on Bangumi.",
     .music_aria = "Music player",
+    .license_author = "Author",
+    .license_label = "License",
+    .license_note = "Unless otherwise noted, this post is licensed under ",
 };
 
 const i18n_strings_s *i18n_get(blog_lang_e lang) {

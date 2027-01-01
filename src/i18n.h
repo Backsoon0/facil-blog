@@ -33,6 +33,9 @@ typedef struct i18n_strings_s {
   const char *bangumi_title;   /* "追番记录" / "Anime" */
   const char *bangumi_desc;    /* "我的 Bangumi 追番记录" / "My anime tracking list on Bangumi." */
   const char *music_aria;      /* "音乐播放器" / "Music player" */
+  const char *license_author;  /* "作者" / "Author" */
+  const char *license_label;   /* "许可协议" / "License" */
+  const char *license_note;    /* "除特别声明外，本站文章采用 " / "Unless otherwise noted, licensed under " */
 } i18n_strings_s;
 
 const i18n_strings_s *i18n_get(blog_lang_e lang);

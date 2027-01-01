@@ -26,6 +26,29 @@ static void json_read_str(FIOBJ root, const char *path, char *dst, size_t cap) {
   }
 }
 
+static void json_read_str_list(FIOBJ root, const char *path, char *dst, size_t cap) {
+  FIOBJ arr = fiobj_json_find(root, FIO_STR_INFO1((char *)path));
+  if (!FIOBJ_TYPE_IS(arr, FIOBJ_T_ARRAY))
+    return;
+  uint32_t count = fiobj_array_count(arr);
+  size_t pos = 0;
+  for (uint32_t i = 0; i < count; ++i) {
+    FIOBJ item = fiobj_array_get(arr, (int32_t)i);
+    if (!FIOBJ_TYPE_IS(item, FIOBJ_T_STRING))
+      continue;
+    fio_str_info_s s = fiobj2cstr(item);
+    if (!s.buf || !s.len)
+      continue;
+    if (pos + (pos ? 1 : 0) + s.len + 1 >= cap)
+      break;
+    if (pos > 0)
+      dst[pos++] = '\n';
+    memcpy(dst + pos, s.buf, s.len);
+    pos += s.len;
+  }
+  dst[pos] = '\0';
+}
+
 static void json_read_bool(FIOBJ root, const char *path, bool *out) {
   FIOBJ v = fiobj_json_find(root, FIO_STR_INFO1((char *)path));
   if (FIOBJ_TYPE_IS(v, FIOBJ_T_TRUE))
@@ -90,6 +113,7 @@ void blog_config_defaults(blog_config_s *cfg) {
   cfg->copy_code = true;
   cfg->code_fold = true;
   cfg->code_fold_lines = 15;
+  cfg->cover_image = true;
   cfg->image_viewer = true;
   cfg->link_card = true;
   cfg->katex = true;
@@ -124,6 +148,21 @@ void blog_config_defaults(blog_config_s *cfg) {
   cfg->music_meting_id[0] = '\0';
   cfg->music_meting_auth[0] = '\0';
   cfg->music_meting_fallbacks[0] = '\0';
+
+  cfg->license_enabled = false;
+  cfg->license_name[0] = '\0';
+  cfg->license_url[0] = '\0';
+
+  cfg->comment_enabled = false;
+  cfg->comment_provider[0] = '\0';
+  cfg->comment_server_url[0] = '\0';
+  copy_str(cfg->comment_lang, sizeof(cfg->comment_lang), "zh-CN", 5);
+  copy_str(cfg->comment_login, sizeof(cfg->comment_login), "enable", 6);
+  cfg->comment_pageview = true;
+  cfg->comment_emoji[0] = '\0';
+
+  cfg->ga_id[0] = '\0';
+  cfg->clarity_id[0] = '\0';
 
   copy_str(cfg->content_dir, sizeof(cfg->content_dir), "content", 7);
   copy_str(cfg->public_dir, sizeof(cfg->public_dir), "public", 6);
@@ -215,6 +254,7 @@ int blog_config_load(blog_config_s *cfg, const char *json_path) {
         cfg->code_fold_lines = n;
     }
   }
+  json_read_bool(root, "post.coverImage", &cfg->cover_image);
   json_read_bool(root, "post.imageViewer", &cfg->image_viewer);
   json_read_bool(root, "post.linkCard", &cfg->link_card);
   json_read_bool(root, "post.katex", &cfg->katex);
@@ -279,28 +319,40 @@ int blog_config_load(blog_config_s *cfg, const char *json_path) {
                 "music.meting.auth",
                 cfg->music_meting_auth,
                 sizeof(cfg->music_meting_auth));
-  {
-    FIOBJ arr = fiobj_json_find(root, FIO_STR_INFO1("music.meting.fallbackApis"));
-    if (FIOBJ_TYPE_IS(arr, FIOBJ_T_ARRAY)) {
-      uint32_t count = fiobj_array_count(arr);
-      size_t pos = 0;
-      for (uint32_t i = 0; i < count; ++i) {
-        FIOBJ item = fiobj_array_get(arr, (int32_t)i);
-        if (!FIOBJ_TYPE_IS(item, FIOBJ_T_STRING))
-          continue;
-        fio_str_info_s s = fiobj2cstr(item);
-        if (!s.buf || !s.len)
-          continue;
-        if (pos + (pos ? 1 : 0) + s.len + 1 >= sizeof(cfg->music_meting_fallbacks))
-          break;
-        if (pos > 0)
-          cfg->music_meting_fallbacks[pos++] = '\n';
-        memcpy(cfg->music_meting_fallbacks + pos, s.buf, s.len);
-        pos += s.len;
-      }
-      cfg->music_meting_fallbacks[pos] = '\0';
-    }
-  }
+  json_read_str_list(root,
+                     "music.meting.fallbackApis",
+                     cfg->music_meting_fallbacks,
+                     sizeof(cfg->music_meting_fallbacks));
+
+  json_read_bool(root, "license.enabled", &cfg->license_enabled);
+  json_read_str(root, "license.name", cfg->license_name, sizeof(cfg->license_name));
+  json_read_str(root, "license.url", cfg->license_url, sizeof(cfg->license_url));
+
+  json_read_bool(root, "comment.enabled", &cfg->comment_enabled);
+  json_read_str(root,
+                "comment.provider",
+                cfg->comment_provider,
+                sizeof(cfg->comment_provider));
+  json_read_str(root,
+                "comment.serverURL",
+                cfg->comment_server_url,
+                sizeof(cfg->comment_server_url));
+  json_read_str(root, "comment.lang", cfg->comment_lang, sizeof(cfg->comment_lang));
+  json_read_str(root, "comment.login", cfg->comment_login, sizeof(cfg->comment_login));
+  json_read_bool(root, "comment.pageview", &cfg->comment_pageview);
+  json_read_str_list(root,
+                     "comment.emoji",
+                     cfg->comment_emoji,
+                     sizeof(cfg->comment_emoji));
+
+  json_read_str(root,
+                "analytics.googleAnalyticsId",
+                cfg->ga_id,
+                sizeof(cfg->ga_id));
+  json_read_str(root,
+                "analytics.microsoftClarityId",
+                cfg->clarity_id,
+                sizeof(cfg->clarity_id));
 
   json_read_str(root, "paths.contentDir", cfg->content_dir, sizeof(cfg->content_dir));
   json_read_str(root, "paths.publicDir", cfg->public_dir, sizeof(cfg->public_dir));

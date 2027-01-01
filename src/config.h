@@ -32,6 +32,7 @@ typedef struct blog_config_s {
   bool copy_code;
   bool code_fold;
   int code_fold_lines;
+  bool cover_image;
   bool image_viewer;
   bool link_card;
   bool katex;
@@ -57,6 +58,21 @@ typedef struct blog_config_s {
   char music_meting_id[128];
   char music_meting_auth[128];
   char music_meting_fallbacks[512]; /* newline-separated URLs */
+
+  bool license_enabled;
+  char license_name[64];
+  char license_url[256];
+
+  bool comment_enabled;
+  char comment_provider[32];
+  char comment_server_url[256];
+  char comment_lang[32];
+  char comment_login[16];
+  bool comment_pageview;
+  char comment_emoji[512]; /* newline-separated URLs */
+
+  char ga_id[64];
+  char clarity_id[64];
 
   char content_dir[256];
   char public_dir[256];

@@ -30,7 +30,7 @@
 
   window.Chiri.register('lightbox', function (ctx) {
     if (!ctx.cfg.imageViewer) return;
-    const content = document.querySelector('.prose .content');
+    const content = document.querySelector('.prose');
     if (!content || !content.querySelector('img[data-preview="true"]')) return;
 
     const signal = ctx.signal;
@@ -81,6 +81,7 @@
     const viewerImg = document.createElement('img');
     viewerImg.className = 'image-viewer-img';
     viewerImg.draggable = false;
+    viewerImg.referrerPolicy = 'strict-origin-when-cross-origin';
 
     const badge = document.createElement('div');
     badge.className = 'image-viewer-zoom-badge';

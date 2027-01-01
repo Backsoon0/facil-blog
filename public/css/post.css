@@ -448,6 +448,22 @@ body.table-viewer-open .music-fab {
   white-space: nowrap;
 }
 
+/* Post Cover Image (shown when frontmatter explicitly sets image/cover) */
+.prose .post-cover {
+  margin: 0 0 1.75rem;
+}
+
+.prose .post-cover img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  object-fit: cover;
+  max-height: 28rem;
+  cursor: zoom-in;
+}
+
 /* Images */
 .prose img {
   max-width: 100%;
@@ -1731,5 +1747,63 @@ chiri-tabs,
     align-items: flex-start;
   }
 }
+
+/* Post License Card (minimalist neutral gray) */
+.post-license {
+  margin: 2.25rem 0 0;
+  padding: 0.9rem 1.1rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--table-stripe-bg);
+  font-size: var(--font-size-s);
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+.post-license-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+}
+
+.post-license-row + .post-license-row {
+  margin-top: 0.25rem;
+}
+
+.post-license-key {
+  color: var(--text-primary);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.post-license-val a {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--text-tertiary);
+  text-underline-offset: 2px;
+}
+
+.post-license-val a:hover {
+  text-decoration-color: var(--text-primary);
+}
+
+/* Waline Comments (minimalist monochrome theme overrides) */
+.waline-section {
+  margin-top: 2.5rem;
+  padding-top: 1.75rem;
+  border-top: 1px solid var(--border);
+  --waline-theme-color: var(--text-primary);
+  --waline-active-color: var(--text-primary);
+  --waline-color: var(--text-primary);
+  --waline-bg-color: var(--bg);
+  --waline-bg-color-light: var(--table-stripe-bg);
+  --waline-bg-color-hover: var(--code-bg);
+  --waline-border-color: var(--border);
+  --waline-border: 1px solid var(--border);
+  --waline-info-bg-color: var(--table-stripe-bg);
+  --waline-info-color: var(--text-secondary);
+  --waline-font-size: var(--font-size-s);
+}
+
 
 

@@ -525,6 +525,15 @@
           }
           currentNavKey = targetUrl.pathname + targetUrl.search;
 
+          if (typeof window.gtag === 'function') {
+            try {
+              window.gtag('event', 'page_view', {
+                page_path: finalHref,
+                page_title: document.title
+              });
+            } catch (_) {}
+          }
+
           mountPage();
 
           if (options.preserveScroll) {

@@ -394,12 +394,65 @@
     });
   }
 
+  function ensureWalineCss() {
+    if (document.head.querySelector('link[data-chiri-persist="waline"]')) return;
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = 'https://unpkg.com/@waline/client@v3/dist/waline.css';
+    link.setAttribute('data-chiri-persist', 'waline');
+    document.head.appendChild(link);
+  }
+
+  function initWaline(signal, addCleanup) {
+    const el = document.getElementById('waline-comments');
+    if (!el) return;
+    let cfg = {};
+    try { cfg = JSON.parse(el.dataset.walineConfig || '{}') || {}; } catch (_) { return; }
+    if (!cfg.serverURL) return;
+
+    ensureWalineCss();
+
+    let instance = null;
+    let cancelled = false;
+    const sharedPath = location.pathname.replace(/^\/en(?=\/)/, '');
+
+    if (typeof addCleanup === 'function') {
+      addCleanup(function () {
+        cancelled = true;
+        if (instance && typeof instance.destroy === 'function') {
+          try { instance.destroy(); } catch (_) {}
+          instance = null;
+        }
+      });
+    }
+
+    import('https://unpkg.com/@waline/client@v3/dist/waline.js')
+      .then(function (mod) {
+        if (cancelled || signal.aborted || !document.contains(el)) return;
+        const init = mod && (mod.init || (mod.default && mod.default.init));
+        if (typeof init !== 'function') return;
+        const opts = {
+          el: '#waline-comments',
+          serverURL: cfg.serverURL,
+          path: sharedPath,
+          lang: cfg.lang || 'zh-CN',
+          dark: 'html.dark',
+          login: cfg.login || 'enable',
+          pageview: Boolean(cfg.pageview)
+        };
+        if (Array.isArray(cfg.emoji) && cfg.emoji.length) opts.emoji = cfg.emoji;
+        instance = init(opts);
+      })
+      .catch(function () {});
+  }
+
   window.Chiri.register('post', function (ctx) {
     initBackButton(ctx.cfg, ctx.signal);
     initToc(ctx.cfg, ctx.signal);
     initCopyCode(ctx.cfg, ctx.signal);
     initCodeFold(ctx.signal);
     initTableExpand(ctx.signal, ctx.addCleanup);
+    initWaline(ctx.signal, ctx.addCleanup);
     initTabs(ctx.signal);
   });
 })();

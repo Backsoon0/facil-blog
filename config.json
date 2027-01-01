@@ -28,6 +28,7 @@
     "copyCode": true,
     "codeFold": true,
     "codeFoldLines": 15,
+    "coverImage": true,
     "imageViewer": true,
     "linkCard": true,
     "katex": true
@@ -57,6 +58,24 @@
       "auth": "",
       "fallbackApis": []
     }
+  },
+  "license": {
+    "enabled": false,
+    "name": "CC BY-NC-SA 4.0",
+    "url": "https://creativecommons.org/licenses/by-nc-sa/4.0/"
+  },
+  "comment": {
+    "enabled": false,
+    "provider": "waline",
+    "serverURL": "",
+    "lang": "zh-CN",
+    "login": "enable",
+    "pageview": true,
+    "emoji": []
+  },
+  "analytics": {
+    "googleAnalyticsId": "",
+    "microsoftClarityId": ""
   },
   "paths": {
     "contentDir": "content",

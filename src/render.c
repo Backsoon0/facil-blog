@@ -314,6 +314,89 @@ static const char GRADIENT_MASK_HTML[] =
     "<div class=\"gradient-mask__background\"></div>"
     "</div>";
 
+static int is_safe_analytics_id(const char *s) {
+  if (!s || !s[0])
+    return 0;
+  for (const char *p = s; *p; ++p) {
+    char c = *p;
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') || c == '-' || c == '_'))
+      return 0;
+  }
+  return 1;
+}
+
+static char *bstr_append_json_str_list(char *out, const char *nl_list) {
+  const char *p = nl_list;
+  int first = 1;
+  while (p && *p) {
+    const char *nl = strchr(p, '\n');
+    size_t len = nl ? (size_t)(nl - p) : strlen(p);
+    if (len > 0) {
+      char tmp[256];
+      if (len >= sizeof(tmp))
+        len = sizeof(tmp) - 1;
+      memcpy(tmp, p, len);
+      tmp[len] = '\0';
+      if (!first)
+        out = BSTR_LIT(out, ",");
+      first = 0;
+      out = BSTR_LIT(out, "\"");
+      out = bstr_append_json_escaped(out, tmp);
+      out = BSTR_LIT(out, "\"");
+    }
+    if (!nl)
+      break;
+    p = nl + 1;
+  }
+  return out;
+}
+
+static char *bstr_append_waline_config_attr(char *out, const blog_config_s *cfg, blog_lang_e lang) {
+  char *json = NULL;
+  const char *eff_lang = (lang == BLOG_LANG_EN) ? "en"
+                                                : (cfg->comment_lang[0] ? cfg->comment_lang : "zh-CN");
+  json = BSTR_LIT(json, "{\"serverURL\":\"");
+  json = bstr_append_json_escaped(json, cfg->comment_server_url);
+  json = BSTR_LIT(json, "\",\"lang\":\"");
+  json = bstr_append_json_escaped(json, eff_lang);
+  json = BSTR_LIT(json, "\",\"login\":\"");
+  json = bstr_append_json_escaped(json, cfg->comment_login[0] ? cfg->comment_login : "enable");
+  json = BSTR_LIT(json, "\",\"pageview\":");
+  json = BSTR_CSTR(json, cfg->comment_pageview ? "true" : "false");
+  if (cfg->comment_emoji[0]) {
+    json = BSTR_LIT(json, ",\"emoji\":[");
+    json = bstr_append_json_str_list(json, cfg->comment_emoji);
+    json = BSTR_LIT(json, "]");
+  }
+  json = BSTR_LIT(json, "}");
+  out = bstr_append_html_escaped(out, json, fio_bstr_len(json));
+  fio_bstr_free(json);
+  return out;
+}
+
+static char *append_analytics_head(char *out, const blog_config_s *cfg) {
+  if (is_safe_analytics_id(cfg->ga_id)) {
+    out = BSTR_LIT(out, "<script async src=\"https://www.googletagmanager.com/gtag/js?id=");
+    out = BSTR_CSTR(out, cfg->ga_id);
+    out = BSTR_LIT(out, "\"></script>\n<script>window.dataLayer=window.dataLayer||[];"
+                        "function gtag(){dataLayer.push(arguments);}"
+                        "gtag('js',new Date());gtag('config','");
+    out = BSTR_CSTR(out, cfg->ga_id);
+    out = BSTR_LIT(out, "');</script>\n");
+  }
+  if (is_safe_analytics_id(cfg->clarity_id)) {
+    out = BSTR_LIT(out, "<script>(function(c,l,a,r,i,t,y){c[a]=c[a]||function(){"
+                        "(c[a].q=c[a].q||[]).push(arguments)};"
+                        "t=l.createElement(r);t.async=1;t.src=\"https://www.clarity.ms/tag/\"+i;"
+                        "y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);"
+                        "})(window,document,\"clarity\",\"script\",\"");
+    out = BSTR_CSTR(out, cfg->clarity_id);
+    out = BSTR_LIT(out, "\");</script>\n");
+  }
+  return out;
+}
+
 static char *append_search_toggle(char *out, const i18n_strings_s *tr) {
   out = BSTR_LIT(out, "<button type=\"button\" id=\"search-toggle\" class=\"search-toggle\" aria-label=\"");
   out = bstr_append_html_esc_cstr(out, tr->search_aria);
@@ -712,6 +795,7 @@ static char *append_html_head(char *out,
     out = BSTR_CSTR(out, ver_buf);
     out = BSTR_LIT(out, "\">\n");
   }
+  out = append_analytics_head(out, cfg);
   out = BSTR_LIT(out, "</head>\n<body data-lang=\"");
   out = BSTR_CSTR(out, tr->code);
   out = BSTR_LIT(out, "\" data-copy-label=\"");
@@ -1432,10 +1516,46 @@ char *render_post_page(const blog_snapshot_s *snap,
     out = BSTR_LIT(out, "</span>");
   }
 
-  out = BSTR_LIT(out, "</div>\n</div>\n<article class=\"content\">\n");
+  int show_cover = (cfg->cover_image && post->has_cover && post->image && post->image[0]) ? 1 : 0;
+  out = BSTR_LIT(out, "</div>\n</div>\n");
+  if (show_cover) {
+    out = BSTR_LIT(out, "<figure class=\"post-cover\"><img src=\"");
+    out = bstr_append_html_esc_cstr(out, post->image);
+    out = BSTR_LIT(out, "\" alt=\"");
+    out = bstr_append_html_esc_cstr(out, post->title);
+    out = BSTR_LIT(out, "\" loading=\"eager\" decoding=\"async\" data-preview=\"true\" referrerpolicy=\"strict-origin-when-cross-origin\"></figure>\n");
+  }
+  out = BSTR_LIT(out, "<article class=\"content\">\n");
   if (post->html)
     out = BSTR_CSTR(out, post->html);
   out = BSTR_LIT(out, "\n</article>\n");
+
+  if (cfg->license_enabled && cfg->license_name[0]) {
+    out = BSTR_LIT(out, "<aside class=\"post-license\" aria-label=\"");
+    out = bstr_append_html_esc_cstr(out, tr->license_label);
+    out = BSTR_LIT(out, "\">");
+    if (cfg->site_author[0]) {
+      out = BSTR_LIT(out, "<div class=\"post-license-row\"><span class=\"post-license-key\">");
+      out = bstr_append_html_esc_cstr(out, tr->license_author);
+      out = BSTR_LIT(out, "</span><span class=\"post-license-val\">");
+      out = bstr_append_html_esc_cstr(out, cfg->site_author);
+      out = BSTR_LIT(out, "</span></div>");
+    }
+    out = BSTR_LIT(out, "<div class=\"post-license-row\"><span class=\"post-license-key\">");
+    out = bstr_append_html_esc_cstr(out, tr->license_label);
+    out = BSTR_LIT(out, "</span><span class=\"post-license-val\">");
+    out = bstr_append_html_esc_cstr(out, tr->license_note);
+    if (cfg->license_url[0]) {
+      out = BSTR_LIT(out, "<a href=\"");
+      out = bstr_append_html_esc_cstr(out, cfg->license_url);
+      out = BSTR_LIT(out, "\" target=\"_blank\" rel=\"license noopener noreferrer\">");
+      out = bstr_append_html_esc_cstr(out, cfg->license_name);
+      out = BSTR_LIT(out, "</a>");
+    } else {
+      out = bstr_append_html_esc_cstr(out, cfg->license_name);
+    }
+    out = BSTR_LIT(out, "</span></div></aside>\n");
+  }
 
   /* Previous / Next internal navigation for crawlable link equity & UX */
   const blog_post_s *prev_post = NULL;
@@ -1489,10 +1609,19 @@ char *render_post_page(const blog_snapshot_s *snap,
     out = BSTR_LIT(out, "</nav>\n");
   }
 
+  if (cfg->comment_enabled &&
+      strcmp(cfg->comment_provider, "waline") == 0 &&
+      cfg->comment_server_url[0]) {
+    out = BSTR_LIT(out, "<section id=\"waline-comments\" class=\"waline-section\" data-waline-config=\"");
+    out = bstr_append_waline_config_attr(out, cfg, lang);
+    out = BSTR_LIT(out, "\"></section>\n");
+  }
+
   out = BSTR_LIT(out, "</div>\n</main>\n");
   out = append_footer(out, cfg, lang, other_path);
   out = BSTR_LIT(out, "</div>\n");
-  out = append_html_tail(out, snap, lang, 1, post->features, 0);
+  unsigned int eff_features = post->features | (show_cover ? BLOG_FEAT_IMAGES : 0u);
+  out = append_html_tail(out, snap, lang, 1, eff_features, 0);
   return out;
 }
 

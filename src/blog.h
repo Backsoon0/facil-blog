@@ -25,6 +25,7 @@ typedef struct blog_post_s {
   char *pub_date_raw;     /* YYYY-MM-DD */
   char *updated_date_raw; /* optional YYYY-MM-DD */
   char *image;            /* optional og:image (frontmatter or first post img) */
+  uint8_t has_cover;      /* 1 when image came explicitly from frontmatter */
   int year;
   int month;
   int day;

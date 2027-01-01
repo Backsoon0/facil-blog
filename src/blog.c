@@ -487,6 +487,8 @@ static int parse_post_file(const char *filepath,
           if (is_safe_image_url(v, vlen)) {
             free(post->image);
             post->image = xstrdup_n(v, vlen);
+            if (klen == 5)
+              post->has_cover = 1;
           }
         } else if (klen == 11 && strncmp(k, "description", 11) == 0) {
           free(post->description);
