@@ -1,6 +1,7 @@
 {
   "site": {
     "website": "https://facil-blog.cloud.run",
+    "favicon": "/favicon.svg",
     "title": "CHIRI",
     "titleEn": "CHIRI",
     "author": "Your Name",

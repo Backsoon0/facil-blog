@@ -13,7 +13,10 @@ else
   RM_CMD := rm -f
 endif
 
-SRCS := src/fio_runtime.c src/i18n.c src/config.c src/embed.c src/markdown_ext.c src/html_enhance.c src/blog.c src/render.c src/main.c \
+SRCS := src/fio_runtime.c src/i18n.c src/util.c src/config.c src/embed.c src/markdown_ext.c src/html_enhance.c \
+        src/blog/blog_post.c src/blog/blog_assets.c src/blog/blog_store.c \
+        src/render/render_fmt.c src/render/render_layout.c src/render/render_pages.c src/render/render_music.c src/render/render_feeds.c \
+        src/main.c \
         third_party/md4c/md4c.c third_party/md4c/md4c-html.c third_party/md4c/entity.c
 OBJS := $(SRCS:.c=.o)
 DEPS := $(OBJS:.o=.d)

@@ -10,6 +10,7 @@ typedef struct blog_config_s {
   char site_description[512];
   char site_description_en[512];
   char site_url[256];
+  char site_favicon[256];
   char site_og_image[256];
   char site_language[32];
   char site_icp[128];

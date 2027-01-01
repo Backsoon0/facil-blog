@@ -1,31 +1,10 @@
 #include "html_enhance.h"
-#include "fio_runtime.h"
+#include "util.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-static char *xstrdup_n(const char *s, size_t n) {
-  char *p = (char *)malloc(n + 1);
-  if (!p)
-    return NULL;
-  if (n && s)
-    memcpy(p, s, n);
-  p[n] = '\0';
-  return p;
-}
-
-static void trim_span(const char **p, size_t *len) {
-  while (*len > 0 && (**p == ' ' || **p == '\t' || **p == '\r' || **p == '\n')) {
-    (*p)++;
-    (*len)--;
-  }
-  while (*len > 0 && ((*p)[*len - 1] == ' ' || (*p)[*len - 1] == '\t' ||
-                      (*p)[*len - 1] == '\r' || (*p)[*len - 1] == '\n')) {
-    (*len)--;
-  }
-}
 
 static int ascii_ci_eq(const char *a, size_t alen, const char *b) {
   size_t blen = strlen(b);
@@ -74,25 +53,50 @@ static unsigned int get_highlight_mode(const char *lang, size_t len) {
   return HL_MODE_NONE;
 }
 
+typedef struct hl_str_s {
+  const char *s;
+  size_t len;
+} hl_str_s;
+
+#define HL_STR(lit) { lit, sizeof(lit) - 1 }
+
 static int is_hl_keyword(const char *tok, size_t len) {
-  static const char *const KEYWORDS[] = {
-      "auto", "break", "case", "char", "const", "continue", "default", "do",
-      "double", "else", "enum", "extern", "float", "for", "goto", "if",
-      "inline", "int", "long", "register", "restrict", "return", "short",
-      "signed", "sizeof", "static", "struct", "switch", "typedef", "union",
-      "unsigned", "void", "volatile", "while", "bool", "true", "false", "NULL",
-      "size_t", "ssize_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t",
-      "int64_t", "function", "let", "var", "async", "await", "import", "export",
-      "from", "class", "new", "try", "catch", "finally", "throw", "def", "elif",
-      "elseif", "foreach", "in", "of", "None", "True", "False", "fn", "pub",
-      "impl", "match", "use", "mod", "mut", "crate", "type", "interface",
-      "local", "param", "echo", "exit", "pause", "set",
+  static const hl_str_s KEYWORDS[] = {
+      HL_STR("auto"), HL_STR("break"), HL_STR("case"), HL_STR("char"),
+      HL_STR("const"), HL_STR("continue"), HL_STR("default"), HL_STR("do"),
+      HL_STR("double"), HL_STR("else"), HL_STR("enum"), HL_STR("extern"),
+      HL_STR("float"), HL_STR("for"), HL_STR("goto"), HL_STR("if"),
+      HL_STR("inline"), HL_STR("int"), HL_STR("long"), HL_STR("register"),
+      HL_STR("restrict"), HL_STR("return"), HL_STR("short"), HL_STR("signed"),
+      HL_STR("sizeof"), HL_STR("static"), HL_STR("struct"), HL_STR("switch"),
+      HL_STR("typedef"), HL_STR("union"), HL_STR("unsigned"), HL_STR("void"),
+      HL_STR("volatile"), HL_STR("while"), HL_STR("bool"), HL_STR("true"),
+      HL_STR("false"), HL_STR("NULL"), HL_STR("size_t"), HL_STR("ssize_t"),
+      HL_STR("uint8_t"), HL_STR("uint16_t"), HL_STR("uint32_t"), HL_STR("uint64_t"),
+      HL_STR("int64_t"), HL_STR("function"), HL_STR("let"), HL_STR("var"),
+      HL_STR("async"), HL_STR("await"), HL_STR("import"), HL_STR("export"),
+      HL_STR("from"), HL_STR("class"), HL_STR("new"), HL_STR("try"),
+      HL_STR("catch"), HL_STR("finally"), HL_STR("throw"), HL_STR("def"),
+      HL_STR("elif"), HL_STR("elseif"), HL_STR("foreach"), HL_STR("in"),
+      HL_STR("of"), HL_STR("None"), HL_STR("True"), HL_STR("False"),
+      HL_STR("fn"), HL_STR("pub"), HL_STR("impl"), HL_STR("match"),
+      HL_STR("use"), HL_STR("mod"), HL_STR("mut"), HL_STR("crate"),
+      HL_STR("type"), HL_STR("interface"), HL_STR("local"), HL_STR("param"),
+      HL_STR("echo"), HL_STR("exit"), HL_STR("pause"), HL_STR("set"),
   };
   for (size_t i = 0; i < sizeof(KEYWORDS) / sizeof(KEYWORDS[0]); ++i) {
-    if (strlen(KEYWORDS[i]) == len && memcmp(tok, KEYWORDS[i], len) == 0)
+    if (KEYWORDS[i].len == len && memcmp(tok, KEYWORDS[i].s, len) == 0)
       return 1;
   }
   return 0;
+}
+
+static char *emit_tok(char *out, const char *cls, const char *s, size_t len) {
+  out = BSTR_LIT(out, "<span class=\"tok-");
+  out = BSTR_CSTR(out, cls);
+  out = BSTR_LIT(out, "\">");
+  out = fio_bstr_write(out, s, len);
+  return BSTR_LIT(out, "</span>");
 }
 
 static int is_preproc_directive(const char *s, size_t len) {
@@ -185,9 +189,7 @@ static char *append_highlighted_code(char *out,
       size_t start = i;
       while (i < len && s[i] != '\n')
         i++;
-      out = fio_bstr_write(out, "<span class=\"tok-comment\">", 26);
-      out = fio_bstr_write(out, s + start, i - start);
-      out = fio_bstr_write(out, "</span>", 7);
+      out = emit_tok(out, "comment", s + start, i - start);
       at_line_start = 0;
       continue;
     }
@@ -196,9 +198,7 @@ static char *append_highlighted_code(char *out,
       size_t start = i;
       while (i < len && s[i] != '\n')
         i++;
-      out = fio_bstr_write(out, "<span class=\"tok-comment\">", 26);
-      out = fio_bstr_write(out, s + start, i - start);
-      out = fio_bstr_write(out, "</span>", 7);
+      out = emit_tok(out, "comment", s + start, i - start);
       at_line_start = 0;
       continue;
     }
@@ -212,9 +212,7 @@ static char *append_highlighted_code(char *out,
         i += 2;
       else
         i = len;
-      out = fio_bstr_write(out, "<span class=\"tok-comment\">", 26);
-      out = fio_bstr_write(out, s + start, i - start);
-      out = fio_bstr_write(out, "</span>", 7);
+      out = emit_tok(out, "comment", s + start, i - start);
       at_line_start = 0;
       continue;
     }
@@ -223,9 +221,7 @@ static char *append_highlighted_code(char *out,
       size_t start = i;
       while (i < len && s[i] != '\n')
         i++;
-      out = fio_bstr_write(out, "<span class=\"tok-comment\">", 26);
-      out = fio_bstr_write(out, s + start, i - start);
-      out = fio_bstr_write(out, "</span>", 7);
+      out = emit_tok(out, "comment", s + start, i - start);
       at_line_start = 0;
       continue;
     }
@@ -234,9 +230,7 @@ static char *append_highlighted_code(char *out,
       size_t start = i;
       while (i < len && s[i] != '\n')
         i++;
-      out = fio_bstr_write(out, "<span class=\"tok-keyword\">", 26);
-      out = fio_bstr_write(out, s + start, i - start);
-      out = fio_bstr_write(out, "</span>", 7);
+      out = emit_tok(out, "keyword", s + start, i - start);
       at_line_start = 0;
       continue;
     }
@@ -262,9 +256,7 @@ static char *append_highlighted_code(char *out,
           break;
         i++;
       }
-      out = fio_bstr_write(out, "<span class=\"tok-string\">", 25);
-      out = fio_bstr_write(out, s + start, i - start);
-      out = fio_bstr_write(out, "</span>", 7);
+      out = emit_tok(out, "string", s + start, i - start);
       continue;
     }
     /* Single-quoted string '...' */
@@ -284,9 +276,7 @@ static char *append_highlighted_code(char *out,
           break;
         i++;
       }
-      out = fio_bstr_write(out, "<span class=\"tok-string\">", 25);
-      out = fio_bstr_write(out, s + start, i - start);
-      out = fio_bstr_write(out, "</span>", 7);
+      out = emit_tok(out, "string", s + start, i - start);
       continue;
     }
     /* Other HTML entities (&lt;, &gt;, &amp;, etc.) */
@@ -301,9 +291,7 @@ static char *append_highlighted_code(char *out,
                                    memcmp(s + start, "&gt;", 4) == 0)) ||
                     (elen == 5 && memcmp(s + start, "&amp;", 5) == 0);
         if (is_op) {
-          out = fio_bstr_write(out, "<span class=\"tok-operator\">", 27);
-          out = fio_bstr_write(out, s + start, elen);
-          out = fio_bstr_write(out, "</span>", 7);
+          out = emit_tok(out, "operator", s + start, elen);
         } else {
           out = fio_bstr_write(out, s + start, elen);
         }
@@ -329,9 +317,7 @@ static char *append_highlighted_code(char *out,
             i++;
         }
       }
-      out = fio_bstr_write(out, "<span class=\"tok-number\">", 25);
-      out = fio_bstr_write(out, s + start, i - start);
-      out = fio_bstr_write(out, "</span>", 7);
+      out = emit_tok(out, "number", s + start, i - start);
       after_dot = 0;
       after_decl = 0;
       continue;
@@ -344,26 +330,18 @@ static char *append_highlighted_code(char *out,
       size_t tlen = i - start;
       int is_obj_key = (i < len && s[i] == ':' && !(i + 1 < len && s[i + 1] == ':'));
       if (is_hl_keyword(s + start, tlen)) {
-        out = fio_bstr_write(out, "<span class=\"tok-keyword\">", 26);
-        out = fio_bstr_write(out, s + start, tlen);
-        out = fio_bstr_write(out, "</span>", 7);
+        out = emit_tok(out, "keyword", s + start, tlen);
         after_decl = ((tlen == 5 && memcmp(s + start, "const", 5) == 0) ||
                       (tlen == 3 && memcmp(s + start, "let", 3) == 0) ||
                       (tlen == 3 && memcmp(s + start, "var", 3) == 0));
       } else if (i < len && s[i] == '(') {
-        out = fio_bstr_write(out, "<span class=\"tok-function\">", 27);
-        out = fio_bstr_write(out, s + start, tlen);
-        out = fio_bstr_write(out, "</span>", 7);
+        out = emit_tok(out, "function", s + start, tlen);
         after_decl = 0;
       } else if (after_dot || is_obj_key) {
-        out = fio_bstr_write(out, "<span class=\"tok-property\">", 27);
-        out = fio_bstr_write(out, s + start, tlen);
-        out = fio_bstr_write(out, "</span>", 7);
+        out = emit_tok(out, "property", s + start, tlen);
         after_decl = 0;
       } else if (after_decl || is_all_caps_ident(s + start, tlen)) {
-        out = fio_bstr_write(out, "<span class=\"tok-number\">", 25);
-        out = fio_bstr_write(out, s + start, tlen);
-        out = fio_bstr_write(out, "</span>", 7);
+        out = emit_tok(out, "number", s + start, tlen);
         after_decl = 0;
       } else {
         out = fio_bstr_write(out, s + start, tlen);
@@ -391,9 +369,7 @@ static char *append_highlighted_code(char *out,
                          s[i] == '>')) {
         i++;
       }
-      out = fio_bstr_write(out, "<span class=\"tok-operator\">", 27);
-      out = fio_bstr_write(out, s + start, i - start);
-      out = fio_bstr_write(out, "</span>", 7);
+      out = emit_tok(out, "operator", s + start, i - start);
       after_dot = 0;
       after_decl = 0;
       continue;
@@ -516,7 +492,7 @@ static int has_card_class(const char *tag, size_t len) {
 
 char *blog_enhance_post_html(const char *html, size_t len) {
   if (!html || !len)
-    return xstrdup_n("", 0);
+    return blog_xstrdup_n("", 0);
 
   char *out = NULL;
   size_t i = 0;
@@ -555,15 +531,9 @@ char *blog_enhance_post_html(const char *html, size_t len) {
           }
 
           size_t line_count = count_code_lines(code_body, body_len);
-          char wrap_open[160];
-          int wn = snprintf(wrap_open,
-                            sizeof(wrap_open),
-                            "<div class=\"copy-code-wrapper\" data-lines=\"%zu\">",
-                            line_count);
-          if (wn > 0 && (size_t)wn < sizeof(wrap_open))
-            out = fio_bstr_write(out, wrap_open, (size_t)wn);
-          else
-            out = fio_bstr_write(out, "<div class=\"copy-code-wrapper\">", 31);
+          out = fio_bstr_printf(out,
+                                "<div class=\"copy-code-wrapper\" data-lines=\"%zu\">",
+                                line_count);
           out = fio_bstr_write(out, "<pre class=\"copy-code-block\">", 29);
           out = fio_bstr_write(out, html + i + 5, open_code_len);
           if (hl_mode != HL_MODE_NONE)
@@ -600,7 +570,7 @@ char *blog_enhance_post_html(const char *html, size_t len) {
         size_t alt_len = 0;
         int has_alt = find_html_attr(img_start, img_len, "alt", &alt, &alt_len);
         if (has_alt && alt) {
-          trim_span(&alt, &alt_len);
+          blog_trim_span(&alt, &alt_len);
         } else {
           alt_len = 0;
         }
@@ -654,7 +624,7 @@ char *blog_enhance_post_html(const char *html, size_t len) {
 
   if (!out)
     out = fio_bstr_write(NULL, "", 0);
-  char *copy = xstrdup_n(out, fio_bstr_len(out));
+  char *copy = blog_xstrdup_n(out, fio_bstr_len(out));
   fio_bstr_free(out);
   return copy;
 }

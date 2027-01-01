@@ -1,152 +1,49 @@
 #include "embed.h"
+#include "util.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define BSTR_LIT(b, lit) fio_bstr_write((b), (lit), sizeof(lit) - 1)
-#define BSTR_CSTR(b, s)  fio_bstr_write((b), (s), strlen(s))
-
 /* *****************************************************************************
-HTML / Attribute Escaping & Validation Helpers
+URL Parsing Helpers (built on facil.io fio_url_parse)
 ***************************************************************************** */
 
-static char *append_html_esc(char *out, const char *s, size_t len) {
-  if (!s || !len)
-    return out;
-  size_t start = 0;
-  for (size_t i = 0; i < len; ++i) {
-    const char *rep = NULL;
-    size_t rlen = 0;
-    switch (s[i]) {
-    case '&': rep = "&amp;"; rlen = 5; break;
-    case '<': rep = "&lt;"; rlen = 4; break;
-    case '>': rep = "&gt;"; rlen = 4; break;
-    case '"': rep = "&quot;"; rlen = 6; break;
-    case '\'': rep = "&#39;"; rlen = 5; break;
-    default: break;
-    }
-    if (rep) {
-      if (i > start)
-        out = fio_bstr_write(out, s + start, i - start);
-      out = fio_bstr_write(out, rep, rlen);
-      start = i + 1;
-    }
-  }
-  if (len > start)
-    out = fio_bstr_write(out, s + start, len - start);
-  return out;
-}
-
-static int is_http_url(const char *url, size_t len) {
-  if (!url)
-    return 0;
-  if (len > 8 && strncmp(url, "https://", 8) == 0)
-    return 1;
-  if (len > 7 && strncmp(url, "http://", 7) == 0)
-    return 1;
-  return 0;
-}
-
-/* Extract lowercase host (without leading "www.") and path start pointer */
+/* Extract lowercase host (without leading "www.") and path slice from an http(s) URL. */
 static int parse_url_host_path(const char *url,
                                size_t len,
                                char *host_out,
                                size_t host_cap,
                                const char **path_out,
-                               size_t *path_len_out) {
-  if (!is_http_url(url, len))
+                               size_t *path_len_out,
+                               fio_buf_info_s *query_out) {
+  if (!blog_is_http_url(url, len))
     return 0;
-  const char *p = url + (url[4] == 's' ? 8 : 7);
-  const char *end = url + len;
-  const char *host_start = p;
-  while (p < end && *p != '/' && *p != '?' && *p != '#' && *p != ':')
-    p++;
-  size_t hlen = (size_t)(p - host_start);
-  if (hlen == 0 || hlen >= host_cap)
+  fio_url_s u = fio_url_parse(url, len);
+  if (!u.host.buf || !u.host.len || u.host.len >= host_cap)
     return 0;
 
-  /* Lowercase host */
   char tmp[256];
+  size_t hlen = u.host.len;
   if (hlen >= sizeof(tmp))
     return 0;
   for (size_t i = 0; i < hlen; ++i)
-    tmp[i] = (char)tolower((unsigned char)host_start[i]);
+    tmp[i] = (char)tolower((unsigned char)u.host.buf[i]);
   tmp[hlen] = '\0';
 
   const char *clean_host = tmp;
-  if (hlen > 4 && strncmp(tmp, "www.", 4) == 0) {
+  if (hlen > 4 && memcmp(tmp, "www.", 4) == 0) {
     clean_host += 4;
     hlen -= 4;
   }
   memcpy(host_out, clean_host, hlen + 1);
 
-  /* Skip optional port */
-  while (p < end && *p != '/' && *p != '?' && *p != '#')
-    p++;
-
-  const char *path_start = p;
-  const char *path_end = p;
-  while (path_end < end && *path_end != '?' && *path_end != '#')
-    path_end++;
-
-  *path_out = path_start;
-  *path_len_out = (size_t)(path_end - path_start);
+  *path_out = u.path.buf ? u.path.buf : "";
+  *path_len_out = u.path.len;
+  if (query_out)
+    *query_out = u.query;
   return 1;
-}
-
-/* Extract key="value" or key='value' from directive attribute block */
-static int extract_attr(const char *attrs,
-                        size_t attrs_len,
-                        const char *key,
-                        const char **val_out,
-                        size_t *val_len_out) {
-  size_t klen = strlen(key);
-  const char *p = attrs;
-  const char *end = attrs + attrs_len;
-
-  while (p < end) {
-    while (p < end && (*p == ' ' || *p == '\t'))
-      p++;
-    const char *ks = p;
-    while (p < end && (isalnum((unsigned char)*p) || *p == '_' || *p == '-'))
-      p++;
-    size_t cur_klen = (size_t)(p - ks);
-    while (p < end && (*p == ' ' || *p == '\t'))
-      p++;
-    if (p >= end || *p != '=')
-      break;
-    p++;
-    while (p < end && (*p == ' ' || *p == '\t'))
-      p++;
-    if (p >= end)
-      break;
-
-    const char *vs = NULL;
-    size_t vlen = 0;
-    if (*p == '"' || *p == '\'') {
-      char q = *p++;
-      vs = p;
-      while (p < end && *p != q)
-        p++;
-      vlen = (size_t)(p - vs);
-      if (p < end && *p == q)
-        p++;
-    } else {
-      vs = p;
-      while (p < end && *p != ' ' && *p != '\t')
-        p++;
-      vlen = (size_t)(p - vs);
-    }
-
-    if (cur_klen == klen && memcmp(ks, key, klen) == 0) {
-      *val_out = vs;
-      *val_len_out = vlen;
-      return 1;
-    }
-  }
-  return 0;
 }
 
 /* *****************************************************************************
@@ -184,20 +81,20 @@ static char *render_link_directive(char *out,
                                    int enable_link_card) {
   const char *url = NULL;
   size_t url_len = 0;
-  if (!extract_attr(attrs, attrs_len, "url", &url, &url_len))
+  if (!blog_extract_attr(attrs, attrs_len, "url", &url, &url_len))
     return NULL;
 
   char host[256];
   const char *path = NULL;
   size_t path_len = 0;
-  if (!parse_url_host_path(url, url_len, host, sizeof(host), &path, &path_len))
+  if (!parse_url_host_path(url, url_len, host, sizeof(host), &path, &path_len, NULL))
     return NULL;
 
   if (!enable_link_card) {
     out = BSTR_LIT(out, "<p><a href=\"");
-    out = append_html_esc(out, url, url_len);
+    out = blog_bstr_append_html_escaped(out, url, url_len);
     out = BSTR_LIT(out, "\" target=\"_blank\" rel=\"noopener noreferrer\">");
-    out = append_html_esc(out, url, url_len);
+    out = blog_bstr_append_html_escaped(out, url, url_len);
     out = BSTR_LIT(out, "</a></p>\n");
     return out;
   }
@@ -219,20 +116,17 @@ static char *render_link_directive(char *out,
     if (s.buf && s.len) { site_name = s.buf; site_len = s.len; }
   }
 
-  extract_attr(attrs, attrs_len, "title", &title, &title_len);
-  extract_attr(attrs, attrs_len, "description", &desc, &desc_len);
-  extract_attr(attrs, attrs_len, "image", &image, &image_len);
-  extract_attr(attrs, attrs_len, "siteName", &site_name, &site_len);
+  blog_extract_attr(attrs, attrs_len, "title", &title, &title_len);
+  blog_extract_attr(attrs, attrs_len, "description", &desc, &desc_len);
+  blog_extract_attr(attrs, attrs_len, "image", &image, &image_len);
+  blog_extract_attr(attrs, attrs_len, "siteName", &site_name, &site_len);
 
-  /* Allow relative local images (/images/..., rejecting protocol-relative //...) or http(s):// */
-  int is_local_img = (image && image_len > 0 && image[0] == '/' &&
-                      (image_len == 1 || image[1] != '/'));
-  int has_image = is_local_img || (image && image_len > 0 && is_http_url(image, image_len));
+  int has_image = blog_is_safe_url(image, image_len);
   const char *domain = (site_name && site_len > 0) ? site_name : host;
   size_t domain_len = (site_name && site_len > 0) ? site_len : strlen(host);
 
   out = BSTR_LIT(out, "\n<div class=\"link-card-wrapper\"><a href=\"");
-  out = append_html_esc(out, url, url_len);
+  out = blog_bstr_append_html_escaped(out, url, url_len);
   out = BSTR_LIT(out, "\" class=\"link-card ");
   out = BSTR_CSTR(out, has_image ? "has-image" : "no-image");
   out = BSTR_LIT(out, "\" target=\"_blank\" rel=\"noopener noreferrer\">");
@@ -241,27 +135,27 @@ static char *render_link_directive(char *out,
   out = BSTR_LIT(out, "<div class=\"link-card-url\">");
   out = BSTR_LIT(out, LINK_ICON_SVG);
   out = BSTR_LIT(out, "<span>");
-  out = append_html_esc(out, domain, domain_len);
+  out = blog_bstr_append_html_escaped(out, domain, domain_len);
   out = BSTR_LIT(out, "</span></div>");
 
   if (title && title_len > 0) {
     out = BSTR_LIT(out, "<div class=\"link-card-title\">");
-    out = append_html_esc(out, title, title_len);
+    out = blog_bstr_append_html_escaped(out, title, title_len);
     out = BSTR_LIT(out, "</div>");
   }
   if (desc && desc_len > 0) {
     out = BSTR_LIT(out, "<div class=\"link-card-description\">");
-    out = append_html_esc(out, desc, desc_len);
+    out = blog_bstr_append_html_escaped(out, desc, desc_len);
     out = BSTR_LIT(out, "</div>");
   }
   out = BSTR_LIT(out, "</div>");
 
   if (has_image) {
     out = BSTR_LIT(out, "<div class=\"link-card-image-outer\"><div class=\"link-card-image\"><img src=\"");
-    out = append_html_esc(out, image, image_len);
+    out = blog_bstr_append_html_escaped(out, image, image_len);
     out = BSTR_LIT(out, "\" alt=\"");
     if (title && title_len > 0)
-      out = append_html_esc(out, title, title_len);
+      out = blog_bstr_append_html_escaped(out, title, title_len);
     out = BSTR_LIT(out, "\" loading=\"lazy\" decoding=\"async\" /></div></div>");
   }
 
@@ -272,13 +166,13 @@ static char *render_link_directive(char *out,
 static char *render_spotify_directive(char *out, const char *attrs, size_t attrs_len) {
   const char *url = NULL;
   size_t url_len = 0;
-  if (!extract_attr(attrs, attrs_len, "url", &url, &url_len))
+  if (!blog_extract_attr(attrs, attrs_len, "url", &url, &url_len))
     return NULL;
 
   char host[256];
   const char *path = NULL;
   size_t path_len = 0;
-  if (!parse_url_host_path(url, url_len, host, sizeof(host), &path, &path_len))
+  if (!parse_url_host_path(url, url_len, host, sizeof(host), &path, &path_len, NULL))
     return NULL;
   if (strcmp(host, "open.spotify.com") != 0)
     return NULL;
@@ -341,19 +235,20 @@ static char *render_youtube_directive(char *out, const char *attrs, size_t attrs
   const char *vid = NULL;
   size_t vid_len = 0;
 
-  if (extract_attr(attrs, attrs_len, "id", &vid, &vid_len) && is_valid_yt_id(vid, vid_len)) {
+  if (blog_extract_attr(attrs, attrs_len, "id", &vid, &vid_len) && is_valid_yt_id(vid, vid_len)) {
     /* ok */
   } else {
     vid = NULL;
     vid_len = 0;
     const char *url = NULL;
     size_t url_len = 0;
-    if (!extract_attr(attrs, attrs_len, "url", &url, &url_len))
+    if (!blog_extract_attr(attrs, attrs_len, "url", &url, &url_len))
       return NULL;
     char host[256];
     const char *path = NULL;
     size_t path_len = 0;
-    if (!parse_url_host_path(url, url_len, host, sizeof(host), &path, &path_len))
+    fio_buf_info_s query = {0};
+    if (!parse_url_host_path(url, url_len, host, sizeof(host), &path, &path_len, &query))
       return NULL;
 
     if (strcmp(host, "youtu.be") == 0) {
@@ -371,24 +266,13 @@ static char *render_youtube_directive(char *out, const char *attrs, size_t attrs
         const char *slash = (const char *)memchr(s, '/', sl);
         if (slash) sl = (size_t)(slash - s);
         if (is_valid_yt_id(s, sl)) { vid = s; vid_len = sl; }
-      } else {
-        /* Look for ?v=... or &v=... */
-        const char *q = (const char *)memchr(url, '?', url_len);
-        if (q) {
-          const char *p = q + 1;
-          const char *end = url + url_len;
-          while (p < end) {
-            const char *amp = (const char *)memchr(p, '&', (size_t)(end - p));
-            const char *se = amp ? amp : end;
-            if (se - p > 2 && p[0] == 'v' && p[1] == '=') {
-              if (is_valid_yt_id(p + 2, (size_t)(se - (p + 2)))) {
-                vid = p + 2;
-                vid_len = (size_t)(se - (p + 2));
-                break;
-              }
-            }
-            if (!amp) break;
-            p = amp + 1;
+      } else if (query.buf && query.len) {
+        FIO_URL_QUERY_EACH(query, q) {
+          if (q.name.len == 1 && q.name.buf[0] == 'v' &&
+              is_valid_yt_id(q.value.buf, q.value.len)) {
+            vid = q.value.buf;
+            vid_len = q.value.len;
+            break;
           }
         }
       }
@@ -418,19 +302,19 @@ static char *render_bilibili_directive(char *out, const char *attrs, size_t attr
   const char *bvid = NULL;
   size_t bvid_len = 0;
 
-  if (extract_attr(attrs, attrs_len, "id", &bvid, &bvid_len) && is_valid_bvid(bvid, bvid_len)) {
+  if (blog_extract_attr(attrs, attrs_len, "id", &bvid, &bvid_len) && is_valid_bvid(bvid, bvid_len)) {
     /* ok */
   } else {
     bvid = NULL;
     bvid_len = 0;
     const char *url = NULL;
     size_t url_len = 0;
-    if (!extract_attr(attrs, attrs_len, "url", &url, &url_len))
+    if (!blog_extract_attr(attrs, attrs_len, "url", &url, &url_len))
       return NULL;
     char host[256];
     const char *path = NULL;
     size_t path_len = 0;
-    if (!parse_url_host_path(url, url_len, host, sizeof(host), &path, &path_len))
+    if (!parse_url_host_path(url, url_len, host, sizeof(host), &path, &path_len, NULL))
       return NULL;
     if (strcmp(host, "bilibili.com") != 0 && strcmp(host, "m.bilibili.com") != 0)
       return NULL;
@@ -467,7 +351,7 @@ static char *render_bilibili_directive(char *out, const char *attrs, size_t attr
 static char *render_github_directive(char *out, const char *attrs, size_t attrs_len) {
   const char *repo = NULL;
   size_t repo_len = 0;
-  if (!extract_attr(attrs, attrs_len, "repo", &repo, &repo_len))
+  if (!blog_extract_attr(attrs, attrs_len, "repo", &repo, &repo_len))
     return NULL;
 
   const char *slash = (const char *)memchr(repo, '/', repo_len);
@@ -497,9 +381,9 @@ static char *render_github_directive(char *out, const char *attrs, size_t attrs_
   out = BSTR_LIT(out, "\" class=\"gc-container\" target=\"_blank\" rel=\"noopener noreferrer\" data-repo=\"");
   out = fio_bstr_write(out, repo, repo_len);
   out = BSTR_LIT(out, "\"><div class=\"gc-title-bar\"><div class=\"gc-owner-avatar\" style=\"background-size: cover; background-position: center;\" aria-hidden=\"true\"></div><span class=\"gc-repo-title\"><span>");
-  out = append_html_esc(out, owner, owner_len);
+  out = blog_bstr_append_html_escaped(out, owner, owner_len);
   out = BSTR_LIT(out, "<span class=\"gc-slash\" aria-hidden=\"true\">/</span><strong>");
-  out = append_html_esc(out, name, name_len);
+  out = blog_bstr_append_html_escaped(out, name, name_len);
   out = BSTR_LIT(out, "</strong></span></span>"
                       "<svg class=\"gc-github-icon\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\">"
                       "<path d=\"M12 1C5.9225 1 1 5.9225 1 12C1 16.8675 4.14875 20.9787 8.52125 22.4362C9.07125 22.5325 9.2775 22.2025 9.2775 21.9137C9.2775 21.6525 9.26375 20.7862 9.26375 19.865C6.5 20.3737 5.785 19.1912 5.565 18.5725C5.44125 18.2562 4.905 17.28 4.4375 17.0187C4.0525 16.8125 3.5025 16.3037 4.42375 16.29C5.29 16.2762 5.90875 17.0875 6.115 17.4175C7.105 19.0812 8.68625 18.6137 9.31875 18.325C9.415 17.61 9.70375 17.1287 10.02 16.8537C7.5725 16.5787 5.015 15.63 5.015 11.4225C5.015 10.2262 5.44125 9.23625 6.1425 8.46625C6.0325 8.19125 5.6475 7.06375 6.2525 5.55125C6.2525 5.55125 7.17375 5.2625 9.2775 6.67875C10.1575 6.43125 11.0925 6.3075 12.0275 6.3075C12.9625 6.3075 13.8975 6.43125 14.7775 6.67875C16.8813 5.24875 17.8025 5.55125 17.8025 5.55125C18.4075 7.06375 18.0225 8.19125 17.9125 8.46625C18.6138 9.23625 19.04 10.2125 19.04 11.4225C19.04 15.6437 16.4688 16.5787 14.0213 16.8537C14.42 17.1975 14.7638 17.8575 14.7638 18.8887C14.7638 20.36 14.75 21.5425 14.75 21.9137C14.75 22.2025 14.9563 22.5462 15.5063 22.4362C19.8513 20.9787 23 16.8537 23 12C23 5.9225 18.0775 1 12 1Z\"></path>"
@@ -519,13 +403,13 @@ static char *render_github_directive(char *out, const char *attrs, size_t attrs_
 static char *render_x_directive(char *out, const char *attrs, size_t attrs_len) {
   const char *url = NULL;
   size_t url_len = 0;
-  if (!extract_attr(attrs, attrs_len, "url", &url, &url_len))
+  if (!blog_extract_attr(attrs, attrs_len, "url", &url, &url_len))
     return NULL;
 
   char host[256];
   const char *path = NULL;
   size_t path_len = 0;
-  if (!parse_url_host_path(url, url_len, host, sizeof(host), &path, &path_len))
+  if (!parse_url_host_path(url, url_len, host, sizeof(host), &path, &path_len, NULL))
     return NULL;
   if (strcmp(host, "x.com") != 0 && strcmp(host, "twitter.com") != 0)
     return NULL;
@@ -566,13 +450,13 @@ static char *render_x_directive(char *out, const char *attrs, size_t attrs_len) 
 static char *render_neodb_directive(char *out, const char *attrs, size_t attrs_len) {
   const char *url = NULL;
   size_t url_len = 0;
-  if (!extract_attr(attrs, attrs_len, "url", &url, &url_len))
+  if (!blog_extract_attr(attrs, attrs_len, "url", &url, &url_len))
     return NULL;
 
   char host[256];
   const char *path = NULL;
   size_t path_len = 0;
-  if (!parse_url_host_path(url, url_len, host, sizeof(host), &path, &path_len))
+  if (!parse_url_host_path(url, url_len, host, sizeof(host), &path, &path_len, NULL))
     return NULL;
   if (strcmp(host, "neodb.social") != 0)
     return NULL;
@@ -605,7 +489,7 @@ static char *render_neodb_directive(char *out, const char *attrs, size_t attrs_l
 
   int is_square = (matched == 2 || matched == 3 || matched == 7);
   out = BSTR_LIT(out, "\n<div class=\"neodb-card-container\" data-url=\"");
-  out = append_html_esc(out, url, url_len);
+  out = blog_bstr_append_html_escaped(out, url, url_len);
   out = BSTR_LIT(out, "\"><div class=\"neodb-card neodb-loading ");
   out = BSTR_CSTR(out, is_square ? "music" : "other");
   out = BSTR_LIT(out, "\"></div></div>\n\n");
@@ -644,28 +528,7 @@ char *embed_preprocess_markdown(const char *md,
     const char *t = p + lead;
     size_t tlen = trimmed_end - lead;
 
-    /* Track fenced code blocks (``` or ~~~) */
-    if (lead <= 3 && tlen >= 3 && (t[0] == '`' || t[0] == '~')) {
-      char ch = t[0];
-      size_t cnt = 0;
-      while (cnt < tlen && t[cnt] == ch)
-        cnt++;
-      if (!in_fence) {
-        in_fence = 1;
-        fence_char = ch;
-        fence_len = cnt;
-      } else if (ch == fence_char && cnt >= fence_len) {
-        int only_ws = 1;
-        for (size_t k = cnt; k < tlen; ++k) {
-          if (t[k] != ' ' && t[k] != '\t') {
-            only_ws = 0;
-            break;
-          }
-        }
-        if (only_ws)
-          in_fence = 0;
-      }
-    }
+    blog_update_fence_state(t, tlen, lead, &in_fence, &fence_char, &fence_len);
 
     int handled = 0;
     if (!in_fence && tlen >= 5 && t[0] == ':' && t[1] == ':') {

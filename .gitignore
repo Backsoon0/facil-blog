@@ -4,7 +4,7 @@ build/
 *.d
 *.obj
 *.exe
-blog
+/blog
 .DS_Store
 # Runtime static compression caches (facil.io compress_static)
 *.br

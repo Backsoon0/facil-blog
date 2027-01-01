@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define COPY_LIT(dst, lit) copy_str((dst), sizeof(dst), (lit), sizeof(lit) - 1)
+
 static void copy_str(char *dst, size_t dst_cap, const char *src, size_t src_len) {
   if (!dst || dst_cap == 0)
     return;
@@ -79,20 +81,16 @@ static void json_read_width(FIOBJ root, const char *path, double *out) {
 
 void blog_config_defaults(blog_config_s *cfg) {
   memset(cfg, 0, sizeof(*cfg));
-  copy_str(cfg->site_title, sizeof(cfg->site_title), "CHIRI", 5);
-  copy_str(cfg->site_title_en, sizeof(cfg->site_title_en), "", 0);
-  copy_str(cfg->site_author, sizeof(cfg->site_author), "Author", 6);
-  copy_str(cfg->site_description,
-           sizeof(cfg->site_description),
-           "一处安静、克制的个人写作空间，由 facil.io 驱动。",
-           60);
-  copy_str(cfg->site_description_en,
-           sizeof(cfg->site_description_en),
-           "A calm, minimalist personal blog powered by facil.io in C.",
-           58);
-  copy_str(cfg->site_url, sizeof(cfg->site_url), "http://localhost:3000", 21);
+  COPY_LIT(cfg->site_title, "CHIRI");
+  COPY_LIT(cfg->site_title_en, "");
+  COPY_LIT(cfg->site_author, "Author");
+  COPY_LIT(cfg->site_description, "一处安静、克制的个人写作空间，由 facil.io 驱动。");
+  COPY_LIT(cfg->site_description_en,
+           "A calm, minimalist personal blog powered by facil.io in C.");
+  COPY_LIT(cfg->site_url, "http://localhost:3000");
+  COPY_LIT(cfg->site_favicon, "/favicon.svg");
   cfg->site_og_image[0] = '\0';
-  copy_str(cfg->site_language, sizeof(cfg->site_language), "zh-CN", 5);
+  COPY_LIT(cfg->site_language, "zh-CN");
   cfg->site_icp[0] = '\0';
   cfg->site_police[0] = '\0';
 
@@ -104,8 +102,8 @@ void blog_config_defaults(blog_config_s *cfg) {
   cfg->show_footer = true;
   cfg->fade_animation = true;
 
-  copy_str(cfg->date_format, sizeof(cfg->date_format), "YYYY-MM-DD", 10);
-  copy_str(cfg->date_separator, sizeof(cfg->date_separator), ".", 1);
+  COPY_LIT(cfg->date_format, "YYYY-MM-DD");
+  COPY_LIT(cfg->date_separator, ".");
   cfg->date_on_right = true;
 
   cfg->reading_time = true;
@@ -120,31 +118,22 @@ void blog_config_defaults(blog_config_s *cfg) {
 
   cfg->bangumi_enabled = false;
   cfg->bangumi_user_id[0] = '\0';
-  copy_str(cfg->bangumi_api_url,
-           sizeof(cfg->bangumi_api_url),
-           "https://api.bgm.tv",
-           18);
-  copy_str(cfg->bangumi_subject_base_url,
-           sizeof(cfg->bangumi_subject_base_url),
-           "https://bgm.tv/subject/",
-           23);
-  copy_str(cfg->bangumi_nsfw, sizeof(cfg->bangumi_nsfw), "hide", 4);
+  COPY_LIT(cfg->bangumi_api_url, "https://api.bgm.tv");
+  COPY_LIT(cfg->bangumi_subject_base_url, "https://bgm.tv/subject/");
+  COPY_LIT(cfg->bangumi_nsfw, "hide");
 
   cfg->music_enabled = false;
-  copy_str(cfg->music_mode, sizeof(cfg->music_mode), "local", 5);
+  COPY_LIT(cfg->music_mode, "local");
   cfg->music_local_enabled = true;
   cfg->music_meting_enabled = false;
-  copy_str(cfg->music_playlist_url,
-           sizeof(cfg->music_playlist_url),
-           "/data/playlist.json",
-           19);
+  COPY_LIT(cfg->music_playlist_url, "/data/playlist.json");
   cfg->music_volume = 0.7;
-  copy_str(cfg->music_play_mode, sizeof(cfg->music_play_mode), "random", 6);
+  COPY_LIT(cfg->music_play_mode, "random");
   cfg->music_show_lyrics = true;
   cfg->music_floating_lyrics = true;
   cfg->music_meting_api[0] = '\0';
-  copy_str(cfg->music_meting_server, sizeof(cfg->music_meting_server), "tencent", 7);
-  copy_str(cfg->music_meting_type, sizeof(cfg->music_meting_type), "playlist", 8);
+  COPY_LIT(cfg->music_meting_server, "tencent");
+  COPY_LIT(cfg->music_meting_type, "playlist");
   cfg->music_meting_id[0] = '\0';
   cfg->music_meting_auth[0] = '\0';
   cfg->music_meting_fallbacks[0] = '\0';
@@ -156,16 +145,16 @@ void blog_config_defaults(blog_config_s *cfg) {
   cfg->comment_enabled = false;
   cfg->comment_provider[0] = '\0';
   cfg->comment_server_url[0] = '\0';
-  copy_str(cfg->comment_lang, sizeof(cfg->comment_lang), "zh-CN", 5);
-  copy_str(cfg->comment_login, sizeof(cfg->comment_login), "enable", 6);
+  COPY_LIT(cfg->comment_lang, "zh-CN");
+  COPY_LIT(cfg->comment_login, "enable");
   cfg->comment_pageview = true;
   cfg->comment_emoji[0] = '\0';
 
   cfg->ga_id[0] = '\0';
   cfg->clarity_id[0] = '\0';
 
-  copy_str(cfg->content_dir, sizeof(cfg->content_dir), "content", 7);
-  copy_str(cfg->public_dir, sizeof(cfg->public_dir), "public", 6);
+  COPY_LIT(cfg->content_dir, "content");
+  COPY_LIT(cfg->public_dir, "public");
 }
 
 int blog_config_load(blog_config_s *cfg, const char *json_path) {
@@ -173,33 +162,16 @@ int blog_config_load(blog_config_s *cfg, const char *json_path) {
   if (!json_path || !json_path[0])
     return 0;
 
-  FILE *fp = fopen(json_path, "rb");
-  if (!fp) {
-    FIO_LOG_WARNING("Config file '%s' not found; using built-in defaults.",
+  char *buf = fio_bstr_readfile(NULL, json_path, 0, 1024 * 1024);
+  if (!buf) {
+    FIO_LOG_WARNING("Config file '%s' not found or unreadable; using built-in defaults.",
                     json_path);
     return -1;
   }
 
-  fseek(fp, 0, SEEK_END);
-  long sz = ftell(fp);
-  fseek(fp, 0, SEEK_SET);
-  if (sz <= 0 || sz > 1024 * 1024) {
-    fclose(fp);
-    return -1;
-  }
-
-  char *buf = (char *)malloc((size_t)sz + 1);
-  if (!buf) {
-    fclose(fp);
-    return -1;
-  }
-  size_t nread = fread(buf, 1, (size_t)sz, fp);
-  fclose(fp);
-  buf[nread] = '\0';
-
   size_t consumed = 0;
-  FIOBJ root = fiobj_json_parse2(buf, nread, &consumed);
-  free(buf);
+  FIOBJ root = fiobj_json_parse2(buf, fio_bstr_len(buf), &consumed);
+  fio_bstr_free(buf);
 
   if (FIOBJ_IS_INVALID(root)) {
     FIO_LOG_ERROR("Failed to parse JSON config '%s'; using defaults.",
@@ -219,6 +191,7 @@ int blog_config_load(blog_config_s *cfg, const char *json_path) {
                 cfg->site_description_en,
                 sizeof(cfg->site_description_en));
   json_read_str(root, "site.website", cfg->site_url, sizeof(cfg->site_url));
+  json_read_str(root, "site.favicon", cfg->site_favicon, sizeof(cfg->site_favicon));
   json_read_str(root, "site.ogImage", cfg->site_og_image, sizeof(cfg->site_og_image));
   json_read_str(root,
                 "site.language",

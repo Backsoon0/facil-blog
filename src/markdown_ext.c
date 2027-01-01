@@ -1,93 +1,12 @@
 #include "markdown_ext.h"
-#include "fio_runtime.h"
+#include "util.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
-#define BSTR_LIT(b, lit) fio_bstr_write((b), (lit), sizeof(lit) - 1)
-
 #define EXT_MAX_FOOTNOTES 64
 #define EXT_MAX_TABS      16
-
-static char *append_html_esc(char *out, const char *s, size_t len) {
-  if (!s || !len)
-    return out;
-  size_t start = 0;
-  for (size_t i = 0; i < len; ++i) {
-    const char *rep = NULL;
-    size_t rlen = 0;
-    switch (s[i]) {
-    case '&': rep = "&amp;"; rlen = 5; break;
-    case '<': rep = "&lt;"; rlen = 4; break;
-    case '>': rep = "&gt;"; rlen = 4; break;
-    case '"': rep = "&quot;"; rlen = 6; break;
-    case '\'': rep = "&#39;"; rlen = 5; break;
-    default: break;
-    }
-    if (rep) {
-      if (i > start)
-        out = fio_bstr_write(out, s + start, i - start);
-      out = fio_bstr_write(out, rep, rlen);
-      start = i + 1;
-    }
-  }
-  if (len > start)
-    out = fio_bstr_write(out, s + start, len - start);
-  return out;
-}
-
-static int extract_attr(const char *attrs,
-                        size_t attrs_len,
-                        const char *key,
-                        const char **val_out,
-                        size_t *val_len_out) {
-  size_t klen = strlen(key);
-  const char *p = attrs;
-  const char *end = attrs + attrs_len;
-  while (p < end) {
-    while (p < end && (*p == ' ' || *p == '\t'))
-      p++;
-    const char *ks = p;
-    while (p < end && (isalnum((unsigned char)*p) || *p == '_' || *p == '-'))
-      p++;
-    size_t cur_klen = (size_t)(p - ks);
-    while (p < end && (*p == ' ' || *p == '\t'))
-      p++;
-    if (p >= end || *p != '=') {
-      if (cur_klen == 0 && p < end)
-        p++;
-      continue;
-    }
-    p++;
-    while (p < end && (*p == ' ' || *p == '\t'))
-      p++;
-    if (p >= end)
-      break;
-    const char *vs = NULL;
-    size_t vlen = 0;
-    if (*p == '"' || *p == '\'') {
-      char q = *p++;
-      vs = p;
-      while (p < end && *p != q)
-        p++;
-      vlen = (size_t)(p - vs);
-      if (p < end && *p == q)
-        p++;
-    } else {
-      vs = p;
-      while (p < end && *p != ' ' && *p != '\t')
-        p++;
-      vlen = (size_t)(p - vs);
-    }
-    if (cur_klen == klen && memcmp(ks, key, klen) == 0) {
-      *val_out = vs;
-      *val_len_out = vlen;
-      return 1;
-    }
-  }
-  return 0;
-}
 
 static int has_bool_attr(const char *attrs, size_t attrs_len, const char *key) {
   size_t klen = strlen(key);
@@ -137,35 +56,6 @@ static const char *find_substr_n(const char *hay, size_t hay_len, const char *ne
       return hay + i;
   }
   return NULL;
-}
-
-static void update_fence_state(const char *t,
-                               size_t tlen,
-                               size_t lead,
-                               int *in_fence,
-                               char *fence_char,
-                               size_t *fence_len) {
-  if (lead <= 3 && tlen >= 3 && (t[0] == '`' || t[0] == '~')) {
-    char ch = t[0];
-    size_t cnt = 0;
-    while (cnt < tlen && t[cnt] == ch)
-      cnt++;
-    if (!*in_fence) {
-      *in_fence = 1;
-      *fence_char = ch;
-      *fence_len = cnt;
-    } else if (ch == *fence_char && cnt >= *fence_len) {
-      int only_ws = 1;
-      for (size_t k = cnt; k < tlen; ++k) {
-        if (t[k] != ' ' && t[k] != '\t') {
-          only_ws = 0;
-          break;
-        }
-      }
-      if (only_ws)
-        *in_fence = 0;
-    }
-  }
 }
 
 /* *****************************************************************************
@@ -271,30 +161,26 @@ static char *emit_line_with_footnotes(char *out,
               fn->order = *next_order;
             }
             fn->ref_count++;
-            char ref_html[160];
-            int n;
             if (fn->ref_count == 1) {
-              n = snprintf(ref_html,
-                           sizeof(ref_html),
-                           "<sup class=\"footnote-ref\" id=\"fnref-%d\">"
-                           "<a href=\"#fn-%d\" data-footnote-ref=\"%d\">%d</a></sup>",
-                           fn->order,
-                           fn->order,
-                           fn->order,
-                           fn->order);
+              out = fio_bstr_printf(
+                  out,
+                  "<sup class=\"footnote-ref\" id=\"fnref-%d\">"
+                  "<a href=\"#fn-%d\" data-footnote-ref=\"%d\">%d</a></sup>",
+                  fn->order,
+                  fn->order,
+                  fn->order,
+                  fn->order);
             } else {
-              n = snprintf(ref_html,
-                           sizeof(ref_html),
-                           "<sup class=\"footnote-ref\" id=\"fnref-%d-%d\">"
-                           "<a href=\"#fn-%d\" data-footnote-ref=\"%d\">%d</a></sup>",
-                           fn->order,
-                           fn->ref_count,
-                           fn->order,
-                           fn->order,
-                           fn->order);
+              out = fio_bstr_printf(
+                  out,
+                  "<sup class=\"footnote-ref\" id=\"fnref-%d-%d\">"
+                  "<a href=\"#fn-%d\" data-footnote-ref=\"%d\">%d</a></sup>",
+                  fn->order,
+                  fn->ref_count,
+                  fn->order,
+                  fn->order,
+                  fn->order);
             }
-            if (n > 0 && (size_t)n < sizeof(ref_html))
-              out = fio_bstr_write(out, ref_html, (size_t)n);
             i = after_idx;
             chunk_start = i;
             continue;
@@ -326,24 +212,24 @@ static char *emit_callout_html(char *out,
   size_t icon_len = 3;
   const char *v = NULL;
   size_t vlen = 0;
-  if (extract_attr(attrs, attrs_len, "icon", &v, &vlen) && vlen > 0) {
+  if (blog_extract_attr(attrs, attrs_len, "icon", &v, &vlen) && vlen > 0) {
     icon = v;
     icon_len = vlen;
   }
   const char *title = NULL;
   size_t title_len = 0;
-  extract_attr(attrs, attrs_len, "title", &title, &title_len);
+  blog_extract_attr(attrs, attrs_len, "title", &title, &title_len);
   int framed = has_bool_attr(attrs, attrs_len, "framed");
 
   out = BSTR_LIT(out, "\n<div class=\"chiri-callout-wrap\">");
   if (framed)
     out = BSTR_LIT(out, "<div class=\"chiri-frame\">");
   out = BSTR_LIT(out, "<div class=\"chiri-callout\"><span class=\"chiri-callout-icon\" aria-hidden=\"true\">");
-  out = append_html_esc(out, icon, icon_len);
+  out = blog_bstr_append_html_escaped(out, icon, icon_len);
   out = BSTR_LIT(out, "</span><div class=\"chiri-callout-body\">");
   if (title && title_len > 0) {
     out = BSTR_LIT(out, "<div class=\"chiri-callout-title\">");
-    out = append_html_esc(out, title, title_len);
+    out = blog_bstr_append_html_escaped(out, title, title_len);
     out = BSTR_LIT(out, "</div>");
   }
   out = BSTR_LIT(out, "<div class=\"chiri-callout-content\">\n\n");
@@ -414,7 +300,7 @@ static int try_render_tabs_block(char **out_ptr,
     const char *t = scan + lead;
     size_t tlen = trimmed_end - lead;
 
-    update_fence_state(t, tlen, lead, &in_fence, &fence_char, &fence_len);
+    blog_update_fence_state(t, tlen, lead, &in_fence, &fence_char, &fence_len);
 
     if (!in_fence) {
       if (tlen >= 13 && memcmp(t, "</chiri-tabs>", 13) == 0) {
@@ -431,7 +317,7 @@ static int try_render_tabs_block(char **out_ptr,
           size_t attrs_len = (size_t)(gt - attrs);
           const char *lbl = NULL;
           size_t lbl_len = 0;
-          if (extract_attr(attrs, attrs_len, "label", &lbl, &lbl_len) && lbl_len > 0) {
+          if (blog_extract_attr(attrs, attrs_len, "label", &lbl, &lbl_len) && lbl_len > 0) {
             if (lbl_len >= sizeof(tb->label))
               lbl_len = sizeof(tb->label) - 1;
             memcpy(tb->label, lbl, lbl_len);
@@ -503,39 +389,31 @@ static int try_render_tabs_block(char **out_ptr,
                       "<div class=\"chiri-tabs-bar\" role=\"tablist\">\n");
   for (size_t i = 0; i < tab_count; ++i) {
     int on = (i == active_idx);
-    char btn_open[192];
-    int n = snprintf(btn_open,
-                     sizeof(btn_open),
-                     "<button type=\"button\" class=\"chiri-tab-btn\" "
-                     "id=\"chiri-tabs-%d-t%zu\" role=\"tab\" "
-                     "aria-controls=\"chiri-tabs-%d-p%zu\" "
-                     "aria-selected=\"%s\" tabindex=\"%d\">",
-                     tabs_group_id,
-                     i,
-                     tabs_group_id,
-                     i,
-                     on ? "true" : "false",
-                     on ? 0 : -1);
-    if (n > 0 && (size_t)n < sizeof(btn_open))
-      out = fio_bstr_write(out, btn_open, (size_t)n);
-    out = append_html_esc(out, tabs[i].label, tabs[i].label_len);
+    out = fio_bstr_printf(out,
+                          "<button type=\"button\" class=\"chiri-tab-btn\" "
+                          "id=\"chiri-tabs-%d-t%zu\" role=\"tab\" "
+                          "aria-controls=\"chiri-tabs-%d-p%zu\" "
+                          "aria-selected=\"%s\" tabindex=\"%d\">",
+                          tabs_group_id,
+                          i,
+                          tabs_group_id,
+                          i,
+                          on ? "true" : "false",
+                          on ? 0 : -1);
+    out = blog_bstr_append_html_escaped(out, tabs[i].label, tabs[i].label_len);
     out = BSTR_LIT(out, "</button>\n");
   }
   out = BSTR_LIT(out, "</div>\n<div class=\"chiri-tabs-panels\">\n");
   for (size_t i = 0; i < tab_count; ++i) {
     int on = (i == active_idx);
-    char panel_open[192];
-    int n = snprintf(panel_open,
-                     sizeof(panel_open),
-                     "<div class=\"chiri-tab-panel\" id=\"chiri-tabs-%d-p%zu\" "
-                     "role=\"tabpanel\" aria-labelledby=\"chiri-tabs-%d-t%zu\"%s>\n\n",
-                     tabs_group_id,
-                     i,
-                     tabs_group_id,
-                     i,
-                     on ? "" : " hidden");
-    if (n > 0 && (size_t)n < sizeof(panel_open))
-      out = fio_bstr_write(out, panel_open, (size_t)n);
+    out = fio_bstr_printf(out,
+                          "<div class=\"chiri-tab-panel\" id=\"chiri-tabs-%d-p%zu\" "
+                          "role=\"tabpanel\" aria-labelledby=\"chiri-tabs-%d-t%zu\"%s>\n\n",
+                          tabs_group_id,
+                          i,
+                          tabs_group_id,
+                          i,
+                          on ? "" : " hidden");
     if (tabs[i].body && fio_bstr_len(tabs[i].body) > 0)
       out = fio_bstr_write(out, tabs[i].body, fio_bstr_len(tabs[i].body));
     out = BSTR_LIT(out, "\n\n</div>\n");
@@ -584,7 +462,7 @@ char *markdown_ext_preprocess(const char *md, size_t md_len) {
       const char *t = p + lead;
       size_t tlen = trimmed_end - lead;
 
-      update_fence_state(t, tlen, lead, &in_fence, &fence_char, &fence_len);
+      blog_update_fence_state(t, tlen, lead, &in_fence, &fence_char, &fence_len);
 
       if (!in_fence) {
         const char *id = NULL;
@@ -659,7 +537,7 @@ char *markdown_ext_preprocess(const char *md, size_t md_len) {
     const char *t = p + lead;
     size_t tlen = trimmed_end - lead;
 
-    update_fence_state(t, tlen, lead, &in_fence, &fence_char, &fence_len);
+    blog_update_fence_state(t, tlen, lead, &in_fence, &fence_char, &fence_len);
 
     if (!in_fence && fn_count > 0) {
       const char *id = NULL;
@@ -718,7 +596,7 @@ char *markdown_ext_preprocess(const char *md, size_t md_len) {
           size_t clead = 0;
           while (clead < clen && scan[clead] == ' ')
             clead++;
-          update_fence_state(scan + clead, clen - clead, clead, &c_fence, &c_fchar, &c_flen);
+          blog_update_fence_state(scan + clead, clen - clead, clead, &c_fence, &c_fchar, &c_flen);
           if (!c_fence && clen - clead >= 16 &&
               memcmp(scan + clead, "</chiri-callout>", 16) == 0) {
             body_end = scan;
@@ -768,23 +646,16 @@ char *markdown_ext_preprocess(const char *md, size_t md_len) {
       for (size_t k = 0; k < fn_count; ++k) {
         if (fns[k].order != ord)
           continue;
-        char li_open[64];
-        int n = snprintf(li_open, sizeof(li_open), "<li id=\"fn-%d\">\n\n", ord);
-        if (n > 0 && (size_t)n < sizeof(li_open))
-          out = fio_bstr_write(out, li_open, (size_t)n);
+        out = fio_bstr_printf(out, "<li id=\"fn-%d\">\n\n", ord);
         if (fns[k].body && fio_bstr_len(fns[k].body) > 0) {
           out = fio_bstr_write(out, fns[k].body, fio_bstr_len(fns[k].body));
           out = BSTR_LIT(out, " ");
         }
-        char back_html[128];
-        n = snprintf(back_html,
-                     sizeof(back_html),
-                     "<a href=\"#fnref-%d\" class=\"footnote-backref\" "
-                     "data-footnote-backref=\"%d\" aria-label=\"Back to content\">&#8617;</a>\n\n</li>\n",
-                     ord,
-                     ord);
-        if (n > 0 && (size_t)n < sizeof(back_html))
-          out = fio_bstr_write(out, back_html, (size_t)n);
+        out = fio_bstr_printf(out,
+                              "<a href=\"#fnref-%d\" class=\"footnote-backref\" "
+                              "data-footnote-backref=\"%d\" aria-label=\"Back to content\">&#8617;</a>\n\n</li>\n",
+                              ord,
+                              ord);
         break;
       }
     }

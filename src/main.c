@@ -26,19 +26,13 @@ static int extract_query_lang(fio_str_info_s query,
                               size_t *out_len) {
   if (!query.buf || !query.len)
     return 0;
-  const char *p = query.buf;
-  const char *end = query.buf + query.len;
-  while (p < end) {
-    const char *amp = (const char *)memchr(p, '&', (size_t)(end - p));
-    const char *seg_end = amp ? amp : end;
-    if (seg_end - p >= 7 && memcmp(p, "lang=", 5) == 0) {
-      *out_val = p + 5;
-      *out_len = (size_t)(seg_end - (p + 5));
+  fio_buf_info_s qbuf = FIO_BUF_INFO2(query.buf, query.len);
+  FIO_URL_QUERY_EACH(qbuf, q) {
+    if (q.name.len == 4 && memcmp(q.name.buf, "lang", 4) == 0 && q.value.len >= 2) {
+      *out_val = q.value.buf;
+      *out_len = q.value.len;
       return 1;
     }
-    if (!amp)
-      break;
-    p = amp + 1;
   }
   return 0;
 }
@@ -231,92 +225,135 @@ static int maybe_redirect_query_lang(fio_http_s *h,
 Route Handlers
 ***************************************************************************** */
 
-static void serve_feed(fio_http_s *h,
-                       blog_lang_e lang,
-                       const char *zh_url,
-                       const char *en_url,
-                       const char *content_type,
-                       int kind) {
-  if (!require_get_or_head(h))
-    return;
-  if (maybe_redirect_query_lang(h, zh_url, en_url))
-    return;
+typedef enum feed_kind_e {
+  FEED_KIND_RSS = 0,
+  FEED_KIND_ATOM = 1,
+  FEED_KIND_POSTS_JSON = 2,
+} feed_kind_e;
+
+static int extract_clean_slug(const char *sub,
+                              size_t sub_len,
+                              int reject_ctrl,
+                              const char **slug_out,
+                              size_t *slug_len_out) {
+  const char *slug = sub;
+  size_t len = sub_len;
+  while (len > 0 && slug[0] == '/') {
+    slug++;
+    len--;
+  }
+  while (len > 0 && slug[len - 1] == '/')
+    len--;
+  if (len == 0 || len >= 180)
+    return 0;
+  for (size_t i = 0; i < len; ++i) {
+    unsigned char c = (unsigned char)slug[i];
+    if (c == '/' || c == '\\' || c == '\0' || (reject_ctrl && (c <= 0x20 || c == 0x7f)))
+      return 0;
+  }
+  *slug_out = slug;
+  *slug_len_out = len;
+  return 1;
+}
+
+static const blog_snapshot_s *acquire_or_500(fio_http_s *h) {
   blog_store_maybe_reload(&g_blog);
   const blog_snapshot_s *snap = blog_store_acquire(&g_blog);
   if (!snap) {
     fio_http_status_set(h, 500);
     fio_http_write(h, .buf = "Internal Server Error", .len = 21, .finish = 1);
-    return;
   }
-  int li = (lang == BLOG_LANG_EN) ? 1 : 0;
-  const blog_cached_resp_s *resp = NULL;
-  if (kind == 0)
-    resp = &snap->rss[li];
-  else if (kind == 1)
-    resp = &snap->atom[li];
-  else
-    resp = &snap->posts_json[li];
+  return snap;
+}
 
+static void serve_snapshot_resp(fio_http_s *h,
+                                const char *content_type,
+                                const blog_cached_resp_s *(*pick)(const blog_snapshot_s *, void *),
+                                void *udata) {
+  if (!require_get_or_head(h))
+    return;
+  const blog_snapshot_s *snap = acquire_or_500(h);
+  if (!snap)
+    return;
+  const blog_cached_resp_s *resp = pick(snap, udata);
+  send_cached_response(h, 200, content_type, CC_FEED_200, resp, !g_blog.no_reload);
+  blog_store_release(&g_blog, snap);
+}
+
+static const blog_cached_resp_s *pick_robots(const blog_snapshot_s *snap, void *udata) {
+  (void)udata;
+  return &snap->robots_txt;
+}
+
+static const blog_cached_resp_s *pick_sitemap(const blog_snapshot_s *snap, void *udata) {
+  (void)udata;
+  return &snap->sitemap_xml;
+}
+
+static void serve_feed(fio_http_s *h,
+                       blog_lang_e lang,
+                       const char *zh_url,
+                       const char *en_url,
+                       const char *content_type,
+                       feed_kind_e kind) {
+  if (!require_get_or_head(h))
+    return;
+  if (maybe_redirect_query_lang(h, zh_url, en_url))
+    return;
+  const blog_snapshot_s *snap = acquire_or_500(h);
+  if (!snap)
+    return;
+  int li = (lang == BLOG_LANG_EN) ? 1 : 0;
+  const blog_cached_resp_s *resp = (kind == FEED_KIND_RSS)    ? &snap->rss[li]
+                                 : (kind == FEED_KIND_ATOM)   ? &snap->atom[li]
+                                                              : &snap->posts_json[li];
   send_cached_response(h, 200, content_type, CC_FEED_200, resp, !g_blog.no_reload);
   blog_store_release(&g_blog, snap);
 }
 
 static void on_rss_zh(fio_http_s *h) {
   serve_feed(h, BLOG_LANG_ZH, "/rss.xml", "/en/rss.xml",
-             "application/rss+xml; charset=utf-8", 0);
+             "application/rss+xml; charset=utf-8", FEED_KIND_RSS);
 }
 
 static void on_rss_en(fio_http_s *h) {
   serve_feed(h, BLOG_LANG_EN, "/rss.xml", "/en/rss.xml",
-             "application/rss+xml; charset=utf-8", 0);
+             "application/rss+xml; charset=utf-8", FEED_KIND_RSS);
 }
 
 static void on_atom_zh(fio_http_s *h) {
   serve_feed(h, BLOG_LANG_ZH, "/atom.xml", "/en/atom.xml",
-             "application/atom+xml; charset=utf-8", 1);
+             "application/atom+xml; charset=utf-8", FEED_KIND_ATOM);
 }
 
 static void on_atom_en(fio_http_s *h) {
   serve_feed(h, BLOG_LANG_EN, "/atom.xml", "/en/atom.xml",
-             "application/atom+xml; charset=utf-8", 1);
+             "application/atom+xml; charset=utf-8", FEED_KIND_ATOM);
 }
 
 static void on_api_posts_zh(fio_http_s *h) {
   serve_feed(h, BLOG_LANG_ZH, "/api/posts.json", "/en/api/posts.json",
-             "application/json; charset=utf-8", 2);
+             "application/json; charset=utf-8", FEED_KIND_POSTS_JSON);
 }
 
 static void on_api_posts_en(fio_http_s *h) {
   serve_feed(h, BLOG_LANG_EN, "/api/posts.json", "/en/api/posts.json",
-             "application/json; charset=utf-8", 2);
+             "application/json; charset=utf-8", FEED_KIND_POSTS_JSON);
 }
 
 static void serve_music_partial(fio_http_s *h, blog_lang_e lang) {
   if (!require_get_or_head(h))
     return;
-  blog_store_maybe_reload(&g_blog);
-  const blog_snapshot_s *snap = blog_store_acquire(&g_blog);
-  if (!snap) {
-    fio_http_status_set(h, 500);
-    fio_http_write(h, .buf = "Internal Server Error", .len = 21, .finish = 1);
+  const blog_snapshot_s *snap = acquire_or_500(h);
+  if (!snap)
     return;
-  }
   int li = (lang == BLOG_LANG_EN) ? 1 : 0;
-  if (!snap->config.music_enabled || !snap->music_partial[li].body) {
-    send_cached_response(h,
-                         404,
-                         "text/html; charset=utf-8",
-                         CC_NOT_FOUND,
-                         &snap->not_found[li],
-                         !g_blog.no_reload);
-    blog_store_release(&g_blog, snap);
-    return;
-  }
+  int enabled = (snap->config.music_enabled && snap->music_partial[li].body);
   send_cached_response(h,
-                       200,
+                       enabled ? 200 : 404,
                        "text/html; charset=utf-8",
-                       CC_FEED_200,
-                       &snap->music_partial[li],
+                       enabled ? CC_FEED_200 : CC_NOT_FOUND,
+                       enabled ? &snap->music_partial[li] : &snap->not_found[li],
                        !g_blog.no_reload);
   blog_store_release(&g_blog, snap);
 }
@@ -330,41 +367,11 @@ static void on_music_partial_en(fio_http_s *h) {
 }
 
 static void on_robots_request(fio_http_s *h) {
-  if (!require_get_or_head(h))
-    return;
-  blog_store_maybe_reload(&g_blog);
-  const blog_snapshot_s *snap = blog_store_acquire(&g_blog);
-  if (!snap) {
-    fio_http_status_set(h, 500);
-    fio_http_write(h, .buf = "Internal Server Error", .len = 21, .finish = 1);
-    return;
-  }
-  send_cached_response(h,
-                       200,
-                       "text/plain; charset=utf-8",
-                       CC_FEED_200,
-                       &snap->robots_txt,
-                       !g_blog.no_reload);
-  blog_store_release(&g_blog, snap);
+  serve_snapshot_resp(h, "text/plain; charset=utf-8", pick_robots, NULL);
 }
 
 static void on_sitemap_request(fio_http_s *h) {
-  if (!require_get_or_head(h))
-    return;
-  blog_store_maybe_reload(&g_blog);
-  const blog_snapshot_s *snap = blog_store_acquire(&g_blog);
-  if (!snap) {
-    fio_http_status_set(h, 500);
-    fio_http_write(h, .buf = "Internal Server Error", .len = 21, .finish = 1);
-    return;
-  }
-  send_cached_response(h,
-                       200,
-                       "application/xml; charset=utf-8",
-                       CC_FEED_200,
-                       &snap->sitemap_xml,
-                       !g_blog.no_reload);
-  blog_store_release(&g_blog, snap);
+  serve_snapshot_resp(h, "application/xml; charset=utf-8", pick_sitemap, NULL);
 }
 
 static void on_blog_request(fio_http_s *h) {
@@ -435,22 +442,9 @@ static void on_blog_request(fio_http_s *h) {
       send_redirect(h, 302, (q_lang == BLOG_LANG_EN) ? "/en/" : "/");
       return;
     }
-    const char *slug = sub;
-    size_t slug_len = sub_len;
-    while (slug_len > 0 && slug[0] == '/') {
-      slug++;
-      slug_len--;
-    }
-    while (slug_len > 0 && slug[slug_len - 1] == '/') {
-      slug_len--;
-    }
-    int ok = (slug_len > 0 && slug_len < 180);
-    for (size_t i = 0; i < slug_len && ok; ++i) {
-      unsigned char c = (unsigned char)slug[i];
-      if (c <= 0x20 || c == 0x7f || c == '/' || c == '\\')
-        ok = 0;
-    }
-    if (ok) {
+    const char *slug = NULL;
+    size_t slug_len = 0;
+    if (extract_clean_slug(sub, sub_len, 1, &slug, &slug_len)) {
       char loc[256];
       snprintf(loc,
                sizeof(loc),
@@ -463,13 +457,9 @@ static void on_blog_request(fio_http_s *h) {
     }
   }
 
-  blog_store_maybe_reload(&g_blog);
-  const blog_snapshot_s *snap = blog_store_acquire(&g_blog);
-  if (!snap) {
-    fio_http_status_set(h, 500);
-    fio_http_write(h, .buf = "Internal Server Error", .len = 21, .finish = 1);
+  const blog_snapshot_s *snap = acquire_or_500(h);
+  if (!snap)
     return;
-  }
 
   int li = (lang == BLOG_LANG_EN) ? 1 : 0;
   int copy_body = !g_blog.no_reload;
@@ -490,22 +480,9 @@ static void on_blog_request(fio_http_s *h) {
     return;
   }
 
-  /* Strip leading '/' and optional trailing '/' to extract slug */
-  const char *slug = sub;
-  size_t slug_len = sub_len;
-  while (slug_len > 0 && slug[0] == '/') {
-    slug++;
-    slug_len--;
-  }
-  while (slug_len > 0 && slug[slug_len - 1] == '/') {
-    slug_len--;
-  }
-
-  int valid_slug = (slug_len > 0 && slug_len < 180);
-  for (size_t i = 0; i < slug_len && valid_slug; ++i) {
-    if (slug[i] == '/' || slug[i] == '\\' || slug[i] == '\0')
-      valid_slug = 0;
-  }
+  const char *slug = NULL;
+  size_t slug_len = 0;
+  int valid_slug = extract_clean_slug(sub, sub_len, 0, &slug, &slug_len);
 
   if (valid_slug) {
     if (snap->config.bangumi_enabled && slug_len == 7 &&
@@ -571,26 +548,25 @@ static int on_hmr_auth(fio_http_s *h) {
   if (!origin.buf || !origin.len)
     return 0; /* non-browser client without Origin header */
 
-  const char *p = origin.buf;
-  size_t len = origin.len;
-  if (len > 8 && ascii_ieq(p, "https://", 8)) {
-    p += 8;
-    len -= 8;
-  } else if (len > 7 && ascii_ieq(p, "http://", 7)) {
-    p += 7;
-    len -= 7;
-  } else {
+  fio_url_s ou = fio_url_parse(origin.buf, origin.len);
+  int ok_scheme = ou.scheme.buf &&
+                  ((ou.scheme.len == 4 && ascii_ieq(ou.scheme.buf, "http", 4)) ||
+                   (ou.scheme.len == 5 && ascii_ieq(ou.scheme.buf, "https", 5)));
+  if (!ok_scheme || !ou.host.buf || !ou.host.len)
     return -1;
-  }
-
-  const char *slash = (const char *)memchr(p, '/', len);
-  size_t auth_len = slash ? (size_t)(slash - p) : len;
 
   fio_str_info_s host =
       fio_http_request_header(h, FIO_STR_INFO2((char *)"host", 4), 0);
-  if (!host.buf || host.len != auth_len)
+  if (!host.buf || !host.len)
     return -1;
-  return ascii_ieq(p, host.buf, auth_len) ? 0 : -1;
+  fio_url_s hu = fio_url_parse(host.buf, host.len);
+  if (!hu.host.buf || hu.host.len != ou.host.len || hu.port.len != ou.port.len)
+    return -1;
+  if (!ascii_ieq(ou.host.buf, hu.host.buf, ou.host.len))
+    return -1;
+  if (ou.port.len && memcmp(ou.port.buf, hu.port.buf, ou.port.len) != 0)
+    return -1;
+  return 0;
 }
 
 static void on_hmr_open(fio_http_s *h) {

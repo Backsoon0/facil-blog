@@ -37,7 +37,7 @@ jobs:
 
           # Exclude src/fio_runtime.c because it solely instantiates third_party/fio-stl.h
           # via FIO_EXTERN_COMPLETE (140k+ lines of third-party code).
-          mapfile -t SRC_FILES < <(find src -maxdepth 1 -name '*.c' ! -name 'fio_runtime.c' | sort)
+          mapfile -t SRC_FILES < <(find src -name '*.c' ! -name 'fio_runtime.c' | sort)
           echo "Analyzing: ${SRC_FILES[*]}"
 
           ANALYZER_LOG="gcc-analyzer.log"
@@ -83,7 +83,7 @@ jobs:
           set -euo pipefail
           clang-tidy --version
 
-          mapfile -t SRC_FILES < <(find src -maxdepth 1 -name '*.c' ! -name 'fio_runtime.c' | sort)
+          mapfile -t SRC_FILES < <(find src -name '*.c' ! -name 'fio_runtime.c' | sort)
           echo "Analyzing: ${SRC_FILES[*]}"
 
           # Exclude src/../third_party/ (which still matches a naive src/ header-filter).
