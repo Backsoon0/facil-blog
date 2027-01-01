@@ -485,6 +485,13 @@ char *render_append_html_head(char *out,
     out = BSTR_LIT(out, "?v=");
     out = BSTR_CSTR(out, ver_buf);
     out = BSTR_LIT(out, "\">\n");
+    if (opts->load_post_extras) {
+      out = BSTR_LIT(out, "<link rel=\"stylesheet\" href=\"");
+      out = BSTR_CSTR(out, snap->assets.post_extras_css);
+      out = BSTR_LIT(out, "?v=");
+      out = BSTR_CSTR(out, ver_buf);
+      out = BSTR_LIT(out, "\">\n");
+    }
   }
   if (load_bangumi) {
     out = BSTR_LIT(out, "<link rel=\"stylesheet\" href=\"");
@@ -523,9 +530,19 @@ char *render_append_html_head(char *out,
   }
   out = BSTR_LIT(out, "\" data-image-viewer=\"");
   out = BSTR_CSTR(out, cfg->image_viewer ? "true" : "false");
+  if (cfg->image_viewer) {
+    out = BSTR_LIT(out, "\" data-css-lightbox=\"");
+    out = BSTR_CSTR(out, snap->assets.lightbox_css);
+    out = BSTR_LIT(out, "?v=");
+    out = BSTR_CSTR(out, ver_buf);
+  }
   out = BSTR_LIT(out, "\" data-search=\"");
   out = BSTR_CSTR(out, cfg->search ? "true" : "false");
   if (cfg->search) {
+    out = BSTR_LIT(out, "\" data-css-search=\"");
+    out = BSTR_CSTR(out, snap->assets.search_css);
+    out = BSTR_LIT(out, "?v=");
+    out = BSTR_CSTR(out, ver_buf);
     out = BSTR_LIT(out, "\" data-js-search=\"");
     out = BSTR_CSTR(out, snap->assets.search_js);
     out = BSTR_LIT(out, "?v=");

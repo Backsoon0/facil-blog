@@ -19,6 +19,7 @@ typedef struct render_head_opts_s {
   const char *updated_date_raw;
   const char *image_url;
   int is_post;
+  int load_post_extras;
   int load_katex;
   int load_bangumi;
 } render_head_opts_s;

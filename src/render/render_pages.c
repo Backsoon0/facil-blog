@@ -190,6 +190,7 @@ char *render_post_page(const blog_snapshot_s *snap,
       .updated_date_raw = post->updated_date_raw,
       .image_url = post->image,
       .is_post = 1,
+      .load_post_extras = (post->features & BLOG_FEAT_EXTRAS_CSS) ? 1 : 0,
       .load_katex = use_katex,
   };
   out = render_append_html_head(out, snap, lang, &head);

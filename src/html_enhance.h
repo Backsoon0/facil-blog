@@ -4,11 +4,12 @@
 #include <stddef.h>
 
 /* Per-post detected feature flags for on-demand frontend script injection. */
-#define BLOG_FEAT_MATH      (1u << 0)
-#define BLOG_FEAT_IMAGES    (1u << 1)
-#define BLOG_FEAT_EMBEDS    (1u << 2)
-#define BLOG_FEAT_FOOTNOTES (1u << 3)
-#define BLOG_FEAT_WIDGETS   (1u << 4)
+#define BLOG_FEAT_MATH       (1u << 0)
+#define BLOG_FEAT_IMAGES     (1u << 1)
+#define BLOG_FEAT_EMBEDS     (1u << 2)
+#define BLOG_FEAT_FOOTNOTES  (1u << 3)
+#define BLOG_FEAT_WIDGETS    (1u << 4)
+#define BLOG_FEAT_EXTRAS_CSS (1u << 5)
 
 /* Build-time HTML post-processing:
  * - Monochrome syntax highlighting inside <pre><code class="language-...">

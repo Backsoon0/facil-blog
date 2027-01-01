@@ -647,5 +647,13 @@ unsigned int blog_detect_post_features(const char *html, int enable_katex) {
   if (strstr(html, "<chiri-counter") != NULL ||
       strstr(html, "<chiri-tag") != NULL)
     features |= BLOG_FEAT_WIDGETS;
+  if ((features & (BLOG_FEAT_MATH | BLOG_FEAT_EMBEDS | BLOG_FEAT_FOOTNOTES |
+                   BLOG_FEAT_WIDGETS)) != 0 ||
+      strstr(html, "link-card") != NULL ||
+      strstr(html, "embed-frame") != NULL ||
+      strstr(html, "<iframe") != NULL ||
+      strstr(html, "x-card") != NULL ||
+      strstr(html, "chiri-tabs") != NULL)
+    features |= BLOG_FEAT_EXTRAS_CSS;
   return features;
 }

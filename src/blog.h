@@ -76,6 +76,9 @@ typedef struct blog_asset_paths_s {
   const char *fonts_css;
   const char *global_css;
   const char *post_css;
+  const char *post_extras_css;
+  const char *lightbox_css;
+  const char *search_css;
   const char *bangumi_css;
   const char *music_css;
   const char *chiri_js;

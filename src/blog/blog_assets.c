@@ -16,24 +16,23 @@
 typedef struct blog_asset_desc_s {
   size_t offset;
   const char *src_rel;
-  const char *min_rel;
   const char *src_url;
-  const char *min_url;
 } blog_asset_desc_s;
 
 #define ASSET_ENTRY(field, dir, name, ext)                                     \
   {                                                                            \
       offsetof(blog_asset_paths_s, field),                                     \
       dir "/" name "." ext,                                                    \
-      dir "/" name ".min." ext,                                                \
       "/" dir "/" name "." ext,                                                \
-      "/" dir "/" name ".min." ext,                                            \
   }
 
 static const blog_asset_desc_s BLOG_ASSETS[] = {
     ASSET_ENTRY(fonts_css, "css", "fonts", "css"),
     ASSET_ENTRY(global_css, "css", "global", "css"),
     ASSET_ENTRY(post_css, "css", "post", "css"),
+    ASSET_ENTRY(post_extras_css, "css", "post-extras", "css"),
+    ASSET_ENTRY(lightbox_css, "css", "lightbox", "css"),
+    ASSET_ENTRY(search_css, "css", "search", "css"),
     ASSET_ENTRY(bangumi_css, "css", "bangumi", "css"),
     ASSET_ENTRY(music_css, "css", "music", "css"),
     ASSET_ENTRY(chiri_js, "js", "chiri", "js"),
@@ -137,9 +136,6 @@ uint64_t blog_compute_content_signature(const char *config_path,
       int n = snprintf(path_buf, sizeof(path_buf), "%s/%s", public_dir, BLOG_ASSETS[i].src_rel);
       if (n > 0 && (size_t)n < sizeof(path_buf))
         h = hash_file_meta(h, path_buf);
-      n = snprintf(path_buf, sizeof(path_buf), "%s/%s", public_dir, BLOG_ASSETS[i].min_rel);
-      if (n > 0 && (size_t)n < sizeof(path_buf))
-        h = hash_file_meta(h, path_buf);
     }
     static const char *const EXTRA_PUBLIC_FILES[] = {
         "data/playlist.json",
@@ -157,32 +153,11 @@ uint64_t blog_compute_content_signature(const char *config_path,
   return h;
 }
 
-/* Prefer pre-minified asset when present and not older than its readable source. */
-static const char *pick_asset_url(const char *public_dir,
-                                  const blog_asset_desc_s *desc) {
-  if (!public_dir || !public_dir[0])
-    return desc->src_url;
-  char src_path[1024];
-  char min_path[1024];
-  int n1 = snprintf(src_path, sizeof(src_path), "%s/%s", public_dir, desc->src_rel);
-  int n2 = snprintf(min_path, sizeof(min_path), "%s/%s", public_dir, desc->min_rel);
-  if (n1 <= 0 || (size_t)n1 >= sizeof(src_path) || n2 <= 0 ||
-      (size_t)n2 >= sizeof(min_path))
-    return desc->src_url;
-
-  struct stat min_st;
-  if (stat(min_path, &min_st) != 0)
-    return desc->src_url;
-  struct stat src_st;
-  if (stat(src_path, &src_st) == 0 && min_st.st_mtime < src_st.st_mtime)
-    return desc->src_url;
-  return desc->min_url;
-}
-
 void blog_resolve_asset_paths(const char *public_dir, blog_asset_paths_s *out) {
+  (void)public_dir;
   for (size_t i = 0; i < sizeof(BLOG_ASSETS) / sizeof(BLOG_ASSETS[0]); ++i) {
     const char **slot = (const char **)((char *)out + BLOG_ASSETS[i].offset);
-    *slot = pick_asset_url(public_dir, &BLOG_ASSETS[i]);
+    *slot = BLOG_ASSETS[i].src_url;
   }
 }
 
