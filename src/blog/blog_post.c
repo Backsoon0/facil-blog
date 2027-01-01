@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static char *xstrdup(const char *s) {
   if (!s)
@@ -310,8 +311,14 @@ int blog_parse_post_file(const char *filepath,
                            blog_post_s *post) {
   memset(post, 0, sizeof(*post));
   char *raw = fio_bstr_readfile(NULL, filepath, 0, 16 * 1024 * 1024);
-  if (!raw)
-    return -1;
+  if (!raw) {
+    /* fio_bstr_readfile returns NULL for 0-byte files; keep empty posts valid. */
+    struct stat st;
+    if (stat(filepath, &st) == 0 && st.st_size == 0)
+      raw = fio_bstr_write(NULL, "", 0);
+    else
+      return -1;
+  }
   size_t raw_len = fio_bstr_len(raw);
 
   const char *p = skip_bom(raw, &raw_len);
