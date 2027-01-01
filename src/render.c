@@ -640,6 +640,28 @@ static char *append_header(char *out,
   return out;
 }
 
+static int has_non_space(const char *s) {
+  if (!s)
+    return 0;
+  for (; *s; s++) {
+    if (*s != ' ' && *s != '\t' && *s != '\r' && *s != '\n')
+      return 1;
+  }
+  return 0;
+}
+
+static size_t extract_digits(const char *src, char *dst, size_t dst_cap) {
+  if (!src || !dst || dst_cap == 0)
+    return 0;
+  size_t n = 0;
+  for (const char *p = src; *p && n + 1 < dst_cap; p++) {
+    if (*p >= '0' && *p <= '9')
+      dst[n++] = *p;
+  }
+  dst[n] = '\0';
+  return n;
+}
+
 static char *append_footer(char *out,
                            const blog_config_s *cfg,
                            blog_lang_e lang,
@@ -665,7 +687,32 @@ static char *append_footer(char *out,
       "<a href=\"https://facil.io/\" target=\"_blank\" rel=\"noopener\">facil.io</a> + "
       "<a href=\"https://github.com/the3ash/astro-chiri\" target=\"_blank\" rel=\"noopener\">Chiri</a>");
   out = BSTR_CSTR(out, tr->powered_suffix);
-  out = BSTR_LIT(out, "</div></div></footer>\n");
+  out = BSTR_LIT(out, "</div></div>");
+  int has_icp = has_non_space(cfg->site_icp);
+  int has_police = has_non_space(cfg->site_police);
+  if (has_icp || has_police) {
+    out = BSTR_LIT(out, "<div class=\"footer-beian\">");
+    if (has_icp) {
+      out = BSTR_LIT(out, "<a href=\"https://beian.miit.gov.cn/\" "
+                          "target=\"_blank\" rel=\"noopener noreferrer\">");
+      out = bstr_append_html_esc_cstr(out, cfg->site_icp);
+      out = BSTR_LIT(out, "</a>");
+    }
+    if (has_police) {
+      char code[64];
+      size_t code_len = extract_digits(cfg->site_police, code, sizeof(code));
+      out = BSTR_LIT(out, "<a href=\"https://beian.mps.gov.cn/#/query/webSearch");
+      if (code_len > 0) {
+        out = BSTR_LIT(out, "?code=");
+        out = BSTR_CSTR(out, code);
+      }
+      out = BSTR_LIT(out, "\" target=\"_blank\" rel=\"noopener noreferrer\">");
+      out = bstr_append_html_esc_cstr(out, cfg->site_police);
+      out = BSTR_LIT(out, "</a>");
+    }
+    out = BSTR_LIT(out, "</div>");
+  }
+  out = BSTR_LIT(out, "</footer>\n");
   return out;
 }
 

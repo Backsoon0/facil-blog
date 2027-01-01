@@ -70,6 +70,8 @@ void blog_config_defaults(blog_config_s *cfg) {
   copy_str(cfg->site_url, sizeof(cfg->site_url), "http://localhost:3000", 21);
   cfg->site_og_image[0] = '\0';
   copy_str(cfg->site_language, sizeof(cfg->site_language), "zh-CN", 5);
+  cfg->site_icp[0] = '\0';
+  cfg->site_police[0] = '\0';
 
   cfg->content_width_rem = 35.0;
   cfg->centered_layout = true;
@@ -149,6 +151,8 @@ int blog_config_load(blog_config_s *cfg, const char *json_path) {
                 "site.language",
                 cfg->site_language,
                 sizeof(cfg->site_language));
+  json_read_str(root, "site.icp", cfg->site_icp, sizeof(cfg->site_icp));
+  json_read_str(root, "site.police", cfg->site_police, sizeof(cfg->site_police));
 
   json_read_width(root, "general.contentWidth", &cfg->content_width_rem);
   json_read_bool(root, "general.centeredLayout", &cfg->centered_layout);

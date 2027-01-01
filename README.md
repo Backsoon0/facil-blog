@@ -141,7 +141,7 @@ make minify              # 等价于 python scripts/minify.py
 
 关键配置项说明：
 
-- **`site`**：`website`（用于 `canonical`、`sitemap.xml`、RSS/Atom 与 JSON-LD 的绝对地址）、`title` / `titleEn`、`description` / `descriptionEn`、`author`、`language`（默认 `zh-CN`），以及可选的默认分享图 `ogImage`。
+- **`site`**：`website`（用于 `canonical`、`sitemap.xml`、RSS/Atom 与 JSON-LD 的绝对地址）、`title` / `titleEn`、`description` / `descriptionEn`、`author`、`language`（默认 `zh-CN`），以及可选的默认分享图 `ogImage`、页脚 ICP 备案号 `icp`（如 `"京ICP备XXXXXXXX号-1"`，自动链接至工信部备案系统）与公安备案号 `police`（如 `"京公网安备 11010502000000号"`，自动提取数字拼接查询链接至全国互联网安全管理服务平台）。未配置时页脚不渲染备案行。
 - **`general`**：`contentWidth`（当前配置为 `46rem`，程序内置默认 `35rem`，合法范围 `25rem`–`50rem`）、`centeredLayout`、`themeToggle`、`postListDottedDivider`、`footer`、`fadeAnimation`。
 - **`date`**：`dateFormat`（支持 `YYYY-MM-DD`、`MM-DD-YYYY`、`DD-MM-YYYY`、`MONTH DAY YYYY`、`DAY MONTH YYYY`）、`dateSeparator`、`dateOnRight`。
 - **`post`**：`readingTime`、`toc`、`copyCode`、`imageViewer`、`linkCard`、`katex` 开关。

@@ -12,6 +12,8 @@ typedef struct blog_config_s {
   char site_url[256];
   char site_og_image[256];
   char site_language[32];
+  char site_icp[128];
+  char site_police[128];
 
   double content_width_rem;
   bool centered_layout;
