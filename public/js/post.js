@@ -241,10 +241,165 @@
     }, { signal: signal });
   }
 
+  function initCodeFold(signal) {
+    if (document.body.dataset.codeFold === 'false') return;
+    const minLines = Math.max(5, parseInt(document.body.dataset.codeFoldLines || '15', 10) || 15);
+    const isZh = (document.body.dataset.lang || 'zh') !== 'en';
+    const labelExpand = isZh ? '展开' : 'Expand';
+    const labelCollapse = isZh ? '收起' : 'Collapse';
+    const chevronSvg =
+      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M4 6l4 4 4-4"/></svg>';
+
+    document.querySelectorAll('.prose .copy-code-wrapper').forEach(function (wrapper) {
+      if (wrapper.dataset.foldInit) return;
+      const lines = parseInt(wrapper.dataset.lines || '0', 10) || 0;
+      if (lines < minLines) return;
+      wrapper.dataset.foldInit = '1';
+      wrapper.classList.add('code-collapsible', 'is-collapsed');
+
+      const overlay = document.createElement('div');
+      overlay.className = 'code-fold-overlay';
+      overlay.setAttribute('aria-hidden', 'true');
+
+      const footer = document.createElement('div');
+      footer.className = 'code-fold-footer';
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'code-fold-btn';
+      btn.setAttribute('aria-expanded', 'false');
+      btn.innerHTML = '<span>' + labelExpand + '</span>' + chevronSvg;
+
+      btn.addEventListener('click', function () {
+        const collapsed = wrapper.classList.toggle('is-collapsed');
+        btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        const textNode = btn.querySelector('span');
+        if (textNode) textNode.textContent = collapsed ? labelExpand : labelCollapse;
+      }, { signal: signal });
+
+      footer.appendChild(btn);
+      wrapper.appendChild(overlay);
+      wrapper.appendChild(footer);
+    });
+  }
+
+  function initTableExpand(signal, addCleanup) {
+    const tables = Array.from(document.querySelectorAll('.prose table'));
+    if (!tables.length) return;
+
+    const isZh = (document.body.dataset.lang || 'zh') !== 'en';
+    const labelExpand = isZh ? '放大查看表格' : 'Expand table';
+    const labelTitle = isZh ? '表格预览' : 'Table view';
+    const labelClose = isZh ? '关闭' : 'Close';
+
+    const EXPAND_ICON =
+      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M9.5 2.5H13.5V6.5"/><path d="M6.5 13.5H2.5V9.5"/><path d="M13.5 2.5L9 7"/><path d="M2.5 13.5L7 9"/></svg>';
+    const CLOSE_ICON =
+      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">' +
+      '<path d="M4 4L12 12M12 4L4 12"/></svg>';
+
+    let viewer = document.getElementById('table-viewer');
+    let bodyEl = viewer ? viewer.querySelector('.table-viewer-body') : null;
+    let closeBtn = viewer ? viewer.querySelector('.table-viewer-close') : null;
+    let titleEl = viewer ? viewer.querySelector('.table-viewer-title') : null;
+
+    function ensureViewer() {
+      if (viewer && document.contains(viewer)) return;
+      viewer = document.createElement('div');
+      viewer.id = 'table-viewer';
+      viewer.className = 'table-viewer';
+      viewer.setAttribute('role', 'dialog');
+      viewer.setAttribute('aria-modal', 'true');
+
+      const dialog = document.createElement('div');
+      dialog.className = 'table-viewer-dialog';
+
+      const bar = document.createElement('div');
+      bar.className = 'table-viewer-bar';
+      titleEl = document.createElement('span');
+      titleEl.className = 'table-viewer-title';
+      closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'table-viewer-close';
+      closeBtn.innerHTML = CLOSE_ICON;
+      bar.appendChild(titleEl);
+      bar.appendChild(closeBtn);
+
+      bodyEl = document.createElement('div');
+      bodyEl.className = 'table-viewer-body';
+
+      dialog.appendChild(bar);
+      dialog.appendChild(bodyEl);
+      viewer.appendChild(dialog);
+      document.body.appendChild(viewer);
+
+      viewer.addEventListener('click', function (e) {
+        if (e.target === viewer) closeViewer();
+      });
+      closeBtn.addEventListener('click', closeViewer);
+    }
+
+    function closeViewer() {
+      if (!viewer || !viewer.classList.contains('is-open')) return;
+      viewer.classList.remove('is-open');
+      document.body.classList.remove('table-viewer-open');
+      if (bodyEl) bodyEl.textContent = '';
+    }
+
+    function openViewer(table) {
+      ensureViewer();
+      titleEl.textContent = labelTitle;
+      closeBtn.setAttribute('aria-label', labelClose);
+      closeBtn.title = labelClose;
+      viewer.setAttribute('aria-label', labelTitle);
+      bodyEl.textContent = '';
+      bodyEl.appendChild(table.cloneNode(true));
+      viewer.classList.add('is-open');
+      document.body.classList.add('table-viewer-open');
+      closeBtn.focus();
+    }
+
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && viewer && viewer.classList.contains('is-open')) {
+        closeViewer();
+      }
+    }, { signal: signal });
+
+    if (typeof addCleanup === 'function') addCleanup(closeViewer);
+
+    tables.forEach(function (table) {
+      if (table.closest('.table-wrapper') || table.dataset.expandInit) return;
+      table.dataset.expandInit = '1';
+
+      const wrapper = document.createElement('div');
+      wrapper.className = 'table-wrapper';
+      table.parentNode.insertBefore(wrapper, table);
+      wrapper.appendChild(table);
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'table-expand-btn';
+      btn.setAttribute('aria-label', labelExpand);
+      btn.title = labelExpand;
+      btn.innerHTML = EXPAND_ICON;
+
+      btn.addEventListener('click', function (e) {
+        e.preventDefault();
+        openViewer(table);
+      }, { signal: signal });
+
+      wrapper.appendChild(btn);
+    });
+  }
+
   window.Chiri.register('post', function (ctx) {
     initBackButton(ctx.cfg, ctx.signal);
     initToc(ctx.cfg, ctx.signal);
     initCopyCode(ctx.cfg, ctx.signal);
+    initCodeFold(ctx.signal);
+    initTableExpand(ctx.signal, ctx.addCleanup);
     initTabs(ctx.signal);
   });
 })();

@@ -26,9 +26,37 @@
     "readingTime": true,
     "toc": true,
     "copyCode": true,
+    "codeFold": true,
+    "codeFoldLines": 15,
     "imageViewer": true,
     "linkCard": true,
     "katex": true
+  },
+  "bangumi": {
+    "enabled": false,
+    "userId": "",
+    "apiUrl": "https://api.bgm.tv",
+    "subjectBaseUrl": "https://bgm.tv/subject/",
+    "nsfw": "hide"
+  },
+  "music": {
+    "enabled": false,
+    "mode": "local",
+    "localEnabled": true,
+    "metingEnabled": false,
+    "playlistUrl": "/data/playlist.json",
+    "volume": 0.7,
+    "playMode": "random",
+    "showLyrics": true,
+    "floatingLyrics": true,
+    "meting": {
+      "api": "",
+      "server": "tencent",
+      "type": "playlist",
+      "id": "",
+      "auth": "",
+      "fallbackApis": []
+    }
   },
   "paths": {
     "contentDir": "content",

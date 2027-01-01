@@ -7,6 +7,7 @@
   const cacheClearers = [];
   let searchCtrl = null;
   let searchLoading = null;
+  let musicLoading = null;
   let pageAbort = null;
   let pageCleanups = [];
 
@@ -153,6 +154,7 @@
   /* 5. Lazy Search Trigger (0 KB search bundle until first click or Ctrl+K / '/') */
   function openSearchLazy(toggle) {
     if (document.body.dataset.search === 'false') return;
+    if (window.ChiriMusic && window.ChiriMusic.closePanel) window.ChiriMusic.closePanel();
     if (searchCtrl) {
       if (toggle && searchCtrl.isOpen()) searchCtrl.close();
       else searchCtrl.open();
@@ -168,6 +170,90 @@
     searchLoading.then(function () {
       if (searchCtrl) searchCtrl.open();
     });
+  }
+
+  function loadStylePersist(href, persistKey) {
+    if (!href) return Promise.resolve();
+    if (persistKey && document.head.querySelector('link[data-chiri-persist="' + persistKey + '"]')) {
+      return Promise.resolve();
+    }
+    return new Promise(function (resolve) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = href;
+      if (persistKey) link.setAttribute('data-chiri-persist', persistKey);
+      let done = false;
+      const finish = function () {
+        if (done) return;
+        done = true;
+        resolve();
+      };
+      link.addEventListener('load', finish, { once: true });
+      link.addEventListener('error', finish, { once: true });
+      setTimeout(finish, 2500);
+      document.head.appendChild(link);
+    });
+  }
+
+  function loadMusicPartial(partialSrc) {
+    if (document.getElementById('music-panel')) return Promise.resolve();
+    if (!partialSrc) return Promise.resolve();
+    return fetch(partialSrc, { credentials: 'same-origin', headers: { Accept: 'text/html' } })
+      .then(function (r) { return r.ok ? r.text() : ''; })
+      .then(function (html) {
+        if (!html || document.getElementById('music-panel')) return;
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        ['music-panel', 'music-fab', 'floating-lyrics'].forEach(function (id) {
+          const el = doc.getElementById(id);
+          if (el && !document.getElementById(id)) {
+            document.body.appendChild(document.importNode(el, true));
+          }
+        });
+      })
+      .catch(function () {});
+  }
+
+  /* 5b. Lazy Music Player Trigger (0 KB playlist/CSS/JS until first click or Alt+M) */
+  function toggleMusicLazy() {
+    if (document.body.dataset.music !== 'true') return;
+    if (window.ChiriMusic && window.ChiriMusic.__initialized) {
+      window.ChiriMusic.togglePanel();
+      return;
+    }
+    const cssSrc = document.body.dataset.cssMusic;
+    const jsSrc = document.body.dataset.jsMusic;
+    const partialSrc = document.body.dataset.partialMusic;
+    if (!jsSrc || !partialSrc) return;
+    if (!musicLoading) {
+      musicLoading = Promise.all([
+        loadStylePersist(cssSrc, 'music'),
+        loadMusicPartial(partialSrc)
+      ]).then(function () {
+        return loadScript(jsSrc, 'music');
+      }).finally(function () {
+        musicLoading = null;
+      });
+    }
+    musicLoading.then(function () {
+      if (window.ChiriMusic && window.ChiriMusic.__initialized) {
+        window.ChiriMusic.openPanel();
+      }
+    });
+  }
+
+  function initMusicTrigger(signal) {
+    if (document.body.dataset.music !== 'true') return;
+    const btn = document.getElementById('music-toggle');
+    if (btn) {
+      btn.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleMusicLazy();
+      }, { signal: signal });
+    }
+    if (window.ChiriMusic && window.ChiriMusic.__initialized) {
+      window.ChiriMusic.syncPage();
+    }
   }
 
   function initSearchTrigger(cfg, signal) {
@@ -192,6 +278,14 @@
         return;
       }
 
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'm' || e.key === 'M')) {
+        if (document.body.dataset.music === 'true') {
+          e.preventDefault();
+          toggleMusicLazy();
+          return;
+        }
+      }
+
       if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) {
@@ -214,7 +308,7 @@
   let currentNavKey = location.pathname + location.search;
 
   function isNonPagePath(pathname) {
-    if (/^\/(?:en\/)?(?:rss\.xml|atom\.xml|api\/)/.test(pathname)) return true;
+    if (/^\/(?:en\/)?(?:rss\.xml|atom\.xml|api\/|partials\/)/.test(pathname)) return true;
     if (pathname === '/sitemap.xml' || pathname === '/robots.txt' || pathname === '/__hmr') return true;
     if (/\.(?:css|js|json|xml|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|pdf|zip|txt)$/i.test(pathname)) return true;
     return false;
@@ -346,6 +440,7 @@
     return done.then(function () {
       return function pruneUnusedStyles() {
         document.head.querySelectorAll('link[rel="stylesheet"]').forEach(function (link) {
+          if (link.hasAttribute('data-chiri-persist')) return;
           try {
             if (!nextStylePaths.has(new URL(link.getAttribute('href'), location.origin).pathname)) {
               link.remove();
@@ -526,6 +621,7 @@
     const signal = pageAbort.signal;
     const cfg = getConfig();
     initThemeToggle(signal);
+    initMusicTrigger(signal);
     initSearchTrigger(cfg, signal);
     initGradientMask(signal);
     initBackToTop(signal);

@@ -28,14 +28,24 @@
   --code-bg: rgba(0, 0, 0, 0.04);
   --mark: #f3ffc4;
 
-  /* Monochrome Syntax Theme (Chiri style) */
-  --code-foreground: rgba(0, 0, 0, 0.85);
-  --code-block-bg: rgba(0, 0, 0, 0.03);
-  --tok-comment: rgba(0, 0, 0, 0.35);
-  --tok-keyword: rgba(0, 0, 0, 0.52);
-  --tok-punctuation: rgba(0, 0, 0, 0.52);
-  --tok-string: rgba(0, 0, 0, 0.85);
-  --tok-number: rgba(0, 0, 0, 0.72);
+  /* Syntax Theme (One Light) */
+  --code-foreground: #383a42;
+  --code-block-bg: #fafafa;
+  --tok-comment: #a0a1a7;
+  --tok-keyword: #a626a4;
+  --tok-punctuation: #383a42;
+  --tok-string: #50a14f;
+  --tok-number: #986801;
+  --tok-function: #4078f2;
+  --tok-property: #e45649;
+  --tok-operator: #0184bc;
+
+  /* Table Accent (neutral monochrome white & gray) */
+  --table-head-bg: #e5e7eb;
+  --table-head-fg: rgba(0, 0, 0, 0.88);
+  --table-stripe-bg: #f1f2f4;
+  --table-code-bg: #e2e4e8;
+  --table-code-fg: rgba(0, 0, 0, 0.85);
 }
 
 html.light {
@@ -48,13 +58,22 @@ html.light {
   --code-bg: rgba(0, 0, 0, 0.04);
   --mark: #f3ffc4;
 
-  --code-foreground: rgba(0, 0, 0, 0.85);
-  --code-block-bg: rgba(0, 0, 0, 0.03);
-  --tok-comment: rgba(0, 0, 0, 0.35);
-  --tok-keyword: rgba(0, 0, 0, 0.52);
-  --tok-punctuation: rgba(0, 0, 0, 0.52);
-  --tok-string: rgba(0, 0, 0, 0.85);
-  --tok-number: rgba(0, 0, 0, 0.72);
+  --code-foreground: #383a42;
+  --code-block-bg: #fafafa;
+  --tok-comment: #a0a1a7;
+  --tok-keyword: #a626a4;
+  --tok-punctuation: #383a42;
+  --tok-string: #50a14f;
+  --tok-number: #986801;
+  --tok-function: #4078f2;
+  --tok-property: #e45649;
+  --tok-operator: #0184bc;
+
+  --table-head-bg: #e5e7eb;
+  --table-head-fg: rgba(0, 0, 0, 0.88);
+  --table-stripe-bg: #f1f2f4;
+  --table-code-bg: #e2e4e8;
+  --table-code-fg: rgba(0, 0, 0, 0.85);
 }
 
 html.dark {
@@ -67,13 +86,22 @@ html.dark {
   --code-bg: rgba(255, 255, 255, 0.04);
   --mark: #545b37;
 
-  --code-foreground: rgba(255, 255, 255, 0.9);
-  --code-block-bg: rgba(255, 255, 255, 0.03);
-  --tok-comment: rgba(255, 255, 255, 0.35);
-  --tok-keyword: rgba(255, 255, 255, 0.55);
-  --tok-punctuation: rgba(255, 255, 255, 0.55);
-  --tok-string: rgba(255, 255, 255, 0.9);
-  --tok-number: rgba(255, 255, 255, 0.75);
+  --code-foreground: #abb2bf;
+  --code-block-bg: #24262b;
+  --tok-comment: #5c6370;
+  --tok-keyword: #c678dd;
+  --tok-punctuation: #abb2bf;
+  --tok-string: #98c379;
+  --tok-number: #d19a66;
+  --tok-function: #61afef;
+  --tok-property: #e06c75;
+  --tok-operator: #56b6c2;
+
+  --table-head-bg: rgba(255, 255, 255, 0.12);
+  --table-head-fg: rgba(255, 255, 255, 0.92);
+  --table-stripe-bg: rgba(255, 255, 255, 0.055);
+  --table-code-bg: rgba(255, 255, 255, 0.12);
+  --table-code-fg: rgba(255, 255, 255, 0.9);
 }
 
 /* Native cross-document View Transitions */
@@ -257,7 +285,8 @@ header a {
   gap: 0.75rem;
 }
 
-.search-toggle {
+.search-toggle,
+.music-toggle {
   background: none;
   border: none;
   cursor: pointer;
@@ -272,12 +301,14 @@ header a {
   padding: 0;
 }
 
-.search-toggle:hover {
+.search-toggle:hover,
+.music-toggle:hover {
   opacity: 1;
 }
 
 @media (hover: none) and (pointer: coarse) {
-  .search-toggle:hover {
+  .search-toggle:hover,
+  .music-toggle:hover {
     opacity: 0.4;
   }
 }

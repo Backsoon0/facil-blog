@@ -29,6 +29,10 @@ typedef struct i18n_strings_s {
   const char *next_post;       /* "下一篇" / "Older" */
   const char *powered_prefix;  /* "由 " / "Powered by " */
   const char *powered_suffix;  /* " 驱动" / "" */
+  const char *bangumi_label;   /* "追番" / "Anime" */
+  const char *bangumi_title;   /* "追番记录" / "Anime" */
+  const char *bangumi_desc;    /* "我的 Bangumi 追番记录" / "My anime tracking list on Bangumi." */
+  const char *music_aria;      /* "音乐播放器" / "Music player" */
 } i18n_strings_s;
 
 const i18n_strings_s *i18n_get(blog_lang_e lang);

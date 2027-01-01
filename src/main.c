@@ -291,6 +291,44 @@ static void on_api_posts_en(fio_http_s *h) {
              "application/json; charset=utf-8", 2);
 }
 
+static void serve_music_partial(fio_http_s *h, blog_lang_e lang) {
+  if (!require_get_or_head(h))
+    return;
+  blog_store_maybe_reload(&g_blog);
+  const blog_snapshot_s *snap = blog_store_acquire(&g_blog);
+  if (!snap) {
+    fio_http_status_set(h, 500);
+    fio_http_write(h, .buf = "Internal Server Error", .len = 21, .finish = 1);
+    return;
+  }
+  int li = (lang == BLOG_LANG_EN) ? 1 : 0;
+  if (!snap->config.music_enabled || !snap->music_partial[li].body) {
+    send_cached_response(h,
+                         404,
+                         "text/html; charset=utf-8",
+                         CC_NOT_FOUND,
+                         &snap->not_found[li],
+                         !g_blog.no_reload);
+    blog_store_release(&g_blog, snap);
+    return;
+  }
+  send_cached_response(h,
+                       200,
+                       "text/html; charset=utf-8",
+                       CC_FEED_200,
+                       &snap->music_partial[li],
+                       !g_blog.no_reload);
+  blog_store_release(&g_blog, snap);
+}
+
+static void on_music_partial_zh(fio_http_s *h) {
+  serve_music_partial(h, BLOG_LANG_ZH);
+}
+
+static void on_music_partial_en(fio_http_s *h) {
+  serve_music_partial(h, BLOG_LANG_EN);
+}
+
 static void on_robots_request(fio_http_s *h) {
   if (!require_get_or_head(h))
     return;
@@ -470,6 +508,24 @@ static void on_blog_request(fio_http_s *h) {
   }
 
   if (valid_slug) {
+    if (snap->config.bangumi_enabled && slug_len == 7 &&
+        memcmp(slug, "bangumi", 7) == 0 && snap->bangumi[li].body) {
+      if (plen == 0 || p[plen - 1] != '/') {
+        const char *loc = (lang == BLOG_LANG_EN) ? "/en/bangumi/" : "/bangumi/";
+        blog_store_release(&g_blog, snap);
+        send_redirect(h, 301, loc);
+        return;
+      }
+      send_cached_response(h,
+                           200,
+                           "text/html; charset=utf-8",
+                           CC_HTML_200,
+                           &snap->bangumi[li],
+                           copy_body);
+      blog_store_release(&g_blog, snap);
+      return;
+    }
+
     const blog_slug_entry_s *entry = blog_snapshot_find_slug(snap, slug, slug_len);
     if (entry && entry->page[li].body) {
       if (plen == 0 || p[plen - 1] != '/') {
@@ -695,6 +751,8 @@ int main(int argc, char const *argv[]) {
   fio_http_route(listener, "/en/atom.xml", .on_http = on_atom_en);
   fio_http_route(listener, "/api/posts.json", .on_http = on_api_posts_zh);
   fio_http_route(listener, "/en/api/posts.json", .on_http = on_api_posts_en);
+  fio_http_route(listener, "/partials/music.html", .on_http = on_music_partial_zh);
+  fio_http_route(listener, "/en/partials/music.html", .on_http = on_music_partial_en);
   fio_http_route(listener, "/robots.txt", .on_http = on_robots_request);
   fio_http_route(listener, "/sitemap.xml", .on_http = on_sitemap_request);
   if (!no_reload) {

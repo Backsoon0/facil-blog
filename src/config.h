@@ -30,9 +30,33 @@ typedef struct blog_config_s {
   bool reading_time;
   bool toc;
   bool copy_code;
+  bool code_fold;
+  int code_fold_lines;
   bool image_viewer;
   bool link_card;
   bool katex;
+
+  bool bangumi_enabled;
+  char bangumi_user_id[64];
+  char bangumi_api_url[256];
+  char bangumi_subject_base_url[256];
+  char bangumi_nsfw[16];
+
+  bool music_enabled;
+  char music_mode[16];
+  bool music_local_enabled;
+  bool music_meting_enabled;
+  char music_playlist_url[256];
+  double music_volume;
+  char music_play_mode[16];
+  bool music_show_lyrics;
+  bool music_floating_lyrics;
+  char music_meting_api[256];
+  char music_meting_server[32];
+  char music_meting_type[32];
+  char music_meting_id[128];
+  char music_meting_auth[128];
+  char music_meting_fallbacks[512]; /* newline-separated URLs */
 
   char content_dir[256];
   char public_dir[256];

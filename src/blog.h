@@ -63,10 +63,20 @@ typedef struct blog_slug_entry_s {
   blog_cached_resp_s page[2]; /* pre-rendered HTML for ZH (0) and EN (1) */
 } blog_slug_entry_s;
 
+typedef struct blog_music_track_s {
+  char *name;
+  char *artist;
+  char *url;
+  char *cover;
+  char *lrc;
+} blog_music_track_s;
+
 typedef struct blog_asset_paths_s {
   const char *fonts_css;
   const char *global_css;
   const char *post_css;
+  const char *bangumi_css;
+  const char *music_css;
   const char *chiri_js;
   const char *post_js;
   const char *lightbox_js;
@@ -74,6 +84,8 @@ typedef struct blog_asset_paths_s {
   const char *footnotes_js;
   const char *widgets_js;
   const char *search_js;
+  const char *bangumi_js;
+  const char *music_js;
   const char *hmr_js;
 } blog_asset_paths_s;
 
@@ -91,8 +103,13 @@ typedef struct blog_snapshot_s {
   size_t slug_table_cap; /* power of 2 */
   uint64_t signature;
 
+  blog_music_track_s *music_tracks;
+  size_t music_track_count;
+
   /* Pre-rendered responses (indexed by blog_lang_e: 0=ZH, 1=EN) */
   blog_cached_resp_s home[2];
+  blog_cached_resp_s bangumi[2];
+  blog_cached_resp_s music_partial[2];
   blog_cached_resp_s not_found[2];
   blog_cached_resp_s rss[2];
   blog_cached_resp_s atom[2];

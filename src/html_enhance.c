@@ -2,6 +2,7 @@
 #include "fio_runtime.h"
 
 #include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -38,19 +39,39 @@ static int ascii_ci_eq(const char *a, size_t alen, const char *b) {
 }
 
 /* *****************************************************************************
-Monochrome Syntax Highlighter (runs once at snapshot build time, 0 client CPU)
+Lightweight Syntax Highlighter (runs once at snapshot build time, 0 client CPU)
 ***************************************************************************** */
 
-static int is_highlight_lang(const char *lang, size_t len) {
-  static const char *const LANGS[] = {
-      "c", "cpp", "h", "js", "ts", "sh", "bash",
-      "py", "python", "rust", "go", "json", "css",
+#define HL_MODE_NONE         0u
+#define HL_MODE_SLASH        1u
+#define HL_MODE_HASH_COMMENT 2u
+#define HL_MODE_BAT_COMMENT  4u
+
+static unsigned int get_highlight_mode(const char *lang, size_t len) {
+  static const char *const SLASH_LANGS[] = {
+      "c", "cpp", "c++", "cc", "cxx", "h", "hpp", "js", "javascript",
+      "ts", "typescript", "rust", "go", "json", "css", "java",
   };
-  for (size_t i = 0; i < sizeof(LANGS) / sizeof(LANGS[0]); ++i) {
-    if (ascii_ci_eq(lang, len, LANGS[i]))
-      return 1;
+  static const char *const HASH_LANGS[] = {
+      "sh", "bash", "zsh", "shell", "powershell", "ps1", "pwsh",
+      "py", "python", "yaml", "yml", "toml", "ini",
+  };
+  static const char *const BAT_LANGS[] = {
+      "cmd", "bat",
+  };
+  for (size_t i = 0; i < sizeof(SLASH_LANGS) / sizeof(SLASH_LANGS[0]); ++i) {
+    if (ascii_ci_eq(lang, len, SLASH_LANGS[i]))
+      return HL_MODE_SLASH;
   }
-  return 0;
+  for (size_t i = 0; i < sizeof(HASH_LANGS) / sizeof(HASH_LANGS[0]); ++i) {
+    if (ascii_ci_eq(lang, len, HASH_LANGS[i]))
+      return HL_MODE_HASH_COMMENT;
+  }
+  for (size_t i = 0; i < sizeof(BAT_LANGS) / sizeof(BAT_LANGS[0]); ++i) {
+    if (ascii_ci_eq(lang, len, BAT_LANGS[i]))
+      return HL_MODE_BAT_COMMENT;
+  }
+  return HL_MODE_NONE;
 }
 
 static int is_hl_keyword(const char *tok, size_t len) {
@@ -62,9 +83,10 @@ static int is_hl_keyword(const char *tok, size_t len) {
       "unsigned", "void", "volatile", "while", "bool", "true", "false", "NULL",
       "size_t", "ssize_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t",
       "int64_t", "function", "let", "var", "async", "await", "import", "export",
-      "from", "class", "new", "try", "catch", "throw", "def", "elif", "None",
-      "True", "False", "fn", "pub", "impl", "match", "use", "mod", "mut",
-      "crate", "type", "interface",
+      "from", "class", "new", "try", "catch", "finally", "throw", "def", "elif",
+      "elseif", "foreach", "in", "of", "None", "True", "False", "fn", "pub",
+      "impl", "match", "use", "mod", "mut", "crate", "type", "interface",
+      "local", "param", "echo", "exit", "pause", "set",
   };
   for (size_t i = 0; i < sizeof(KEYWORDS) / sizeof(KEYWORDS[0]); ++i) {
     if (strlen(KEYWORDS[i]) == len && memcmp(tok, KEYWORDS[i], len) == 0)
@@ -95,21 +117,93 @@ static int is_preproc_directive(const char *s, size_t len) {
 }
 
 /* Tokenize already-HTML-escaped code inside <code>...</code> */
-static char *append_highlighted_code(char *out, const char *s, size_t len) {
+static int is_all_caps_ident(const char *s, size_t len) {
+  if (len < 2)
+    return 0;
+  int has_alpha = 0;
+  for (size_t i = 0; i < len; ++i) {
+    unsigned char c = (unsigned char)s[i];
+    if (c >= 'A' && c <= 'Z') {
+      has_alpha = 1;
+    } else if (!(isdigit(c) || c == '_')) {
+      return 0;
+    }
+  }
+  return has_alpha;
+}
+
+static size_t count_code_lines(const char *s, size_t len) {
+  if (!s || len == 0)
+    return 0;
+  size_t lines = 1;
+  size_t end = len;
+  while (end > 0 && (s[end - 1] == '\n' || s[end - 1] == '\r'))
+    end--;
+  for (size_t i = 0; i < end; ++i) {
+    if (s[i] == '\n')
+      lines++;
+  }
+  return lines;
+}
+
+static int is_safe_lang_badge(const char *s, size_t len) {
+  if (!s || len == 0 || len > 16)
+    return 0;
+  for (size_t i = 0; i < len; ++i) {
+    unsigned char c = (unsigned char)s[i];
+    if (!isalnum(c) && c != '+' && c != '-' && c != '_' && c != '#')
+      return 0;
+  }
+  return 1;
+}
+
+static char *append_highlighted_code(char *out,
+                                     const char *s,
+                                     size_t len,
+                                     unsigned int mode) {
+  int allow_slash = (mode & HL_MODE_SLASH) != 0;
+  int allow_hash_comment = (mode & HL_MODE_HASH_COMMENT) != 0;
+  int allow_bat_comment = (mode & HL_MODE_BAT_COMMENT) != 0;
   size_t i = 0;
+  int at_line_start = 1;
+  int after_dot = 0;
+  int after_decl = 0;
   while (i < len) {
-    /* Line comment // ... */
-    if (i + 1 < len && s[i] == '/' && s[i + 1] == '/') {
+    if (s[i] == '\n') {
+      out = fio_bstr_write(out, s + i, 1);
+      i++;
+      at_line_start = 1;
+      after_dot = 0;
+      after_decl = 0;
+      continue;
+    }
+    /* Batch/CMD line comments: :: ... or REM ... at line start */
+    if (allow_bat_comment && at_line_start &&
+        ((i + 1 < len && s[i] == ':' && s[i + 1] == ':') ||
+         (i + 4 <= len && ascii_ci_eq(s + i, 3, "rem") &&
+          (s[i + 3] == ' ' || s[i + 3] == '\t')))) {
       size_t start = i;
       while (i < len && s[i] != '\n')
         i++;
       out = fio_bstr_write(out, "<span class=\"tok-comment\">", 26);
       out = fio_bstr_write(out, s + start, i - start);
       out = fio_bstr_write(out, "</span>", 7);
+      at_line_start = 0;
+      continue;
+    }
+    /* Line comment // ... (only for C-family / slash languages so URLs stay intact) */
+    if (allow_slash && i + 1 < len && s[i] == '/' && s[i + 1] == '/') {
+      size_t start = i;
+      while (i < len && s[i] != '\n')
+        i++;
+      out = fio_bstr_write(out, "<span class=\"tok-comment\">", 26);
+      out = fio_bstr_write(out, s + start, i - start);
+      out = fio_bstr_write(out, "</span>", 7);
+      at_line_start = 0;
       continue;
     }
     /* Block comment */
-    if (i + 1 < len && s[i] == '/' && s[i + 1] == '*') {
+    if (allow_slash && i + 1 < len && s[i] == '/' && s[i + 1] == '*') {
       size_t start = i;
       i += 2;
       while (i + 1 < len && !(s[i] == '*' && s[i + 1] == '/'))
@@ -121,18 +215,33 @@ static char *append_highlighted_code(char *out, const char *s, size_t len) {
       out = fio_bstr_write(out, "<span class=\"tok-comment\">", 26);
       out = fio_bstr_write(out, s + start, i - start);
       out = fio_bstr_write(out, "</span>", 7);
+      at_line_start = 0;
+      continue;
+    }
+    /* Hash line comment # ... for shell / powershell / python / yaml / toml */
+    if (allow_hash_comment && s[i] == '#') {
+      size_t start = i;
+      while (i < len && s[i] != '\n')
+        i++;
+      out = fio_bstr_write(out, "<span class=\"tok-comment\">", 26);
+      out = fio_bstr_write(out, s + start, i - start);
+      out = fio_bstr_write(out, "</span>", 7);
+      at_line_start = 0;
       continue;
     }
     /* C preprocessor line #include / #define / ... */
-    if (s[i] == '#' && is_preproc_directive(s + i + 1, len - (i + 1))) {
+    if (allow_slash && s[i] == '#' && is_preproc_directive(s + i + 1, len - (i + 1))) {
       size_t start = i;
       while (i < len && s[i] != '\n')
         i++;
       out = fio_bstr_write(out, "<span class=\"tok-keyword\">", 26);
       out = fio_bstr_write(out, s + start, i - start);
       out = fio_bstr_write(out, "</span>", 7);
+      at_line_start = 0;
       continue;
     }
+    if (s[i] != ' ' && s[i] != '\t' && s[i] != '\r')
+      at_line_start = 0;
     /* HTML-escaped double-quoted string &quot;...&quot; */
     if (i + 6 <= len && memcmp(s + i, "&quot;", 6) == 0) {
       size_t start = i;
@@ -180,14 +289,26 @@ static char *append_highlighted_code(char *out, const char *s, size_t len) {
       out = fio_bstr_write(out, "</span>", 7);
       continue;
     }
-    /* Other HTML entities (&lt;, &gt;, &amp;, etc.) passed verbatim */
+    /* Other HTML entities (&lt;, &gt;, &amp;, etc.) */
     if (s[i] == '&') {
       size_t start = i;
       size_t j = i + 1;
       while (j < len && j - start < 12 && (isalnum((unsigned char)s[j]) || s[j] == '#'))
         j++;
       if (j < len && s[j] == ';') {
-        out = fio_bstr_write(out, s + start, (j + 1) - start);
+        size_t elen = (j + 1) - start;
+        int is_op = (elen == 4 && (memcmp(s + start, "&lt;", 4) == 0 ||
+                                   memcmp(s + start, "&gt;", 4) == 0)) ||
+                    (elen == 5 && memcmp(s + start, "&amp;", 5) == 0);
+        if (is_op) {
+          out = fio_bstr_write(out, "<span class=\"tok-operator\">", 27);
+          out = fio_bstr_write(out, s + start, elen);
+          out = fio_bstr_write(out, "</span>", 7);
+        } else {
+          out = fio_bstr_write(out, s + start, elen);
+        }
+        after_dot = 0;
+        after_decl = 0;
         i = j + 1;
         continue;
       }
@@ -211,22 +332,75 @@ static char *append_highlighted_code(char *out, const char *s, size_t len) {
       out = fio_bstr_write(out, "<span class=\"tok-number\">", 25);
       out = fio_bstr_write(out, s + start, i - start);
       out = fio_bstr_write(out, "</span>", 7);
+      after_dot = 0;
+      after_decl = 0;
       continue;
     }
-    /* Identifier / Keyword */
+    /* Identifier / Keyword / Function / Property / Constant */
     if (isalpha((unsigned char)s[i]) || s[i] == '_') {
       size_t start = i;
       while (i < len && (isalnum((unsigned char)s[i]) || s[i] == '_'))
         i++;
       size_t tlen = i - start;
+      int is_obj_key = (i < len && s[i] == ':' && !(i + 1 < len && s[i + 1] == ':'));
       if (is_hl_keyword(s + start, tlen)) {
         out = fio_bstr_write(out, "<span class=\"tok-keyword\">", 26);
         out = fio_bstr_write(out, s + start, tlen);
         out = fio_bstr_write(out, "</span>", 7);
+        after_decl = ((tlen == 5 && memcmp(s + start, "const", 5) == 0) ||
+                      (tlen == 3 && memcmp(s + start, "let", 3) == 0) ||
+                      (tlen == 3 && memcmp(s + start, "var", 3) == 0));
+      } else if (i < len && s[i] == '(') {
+        out = fio_bstr_write(out, "<span class=\"tok-function\">", 27);
+        out = fio_bstr_write(out, s + start, tlen);
+        out = fio_bstr_write(out, "</span>", 7);
+        after_decl = 0;
+      } else if (after_dot || is_obj_key) {
+        out = fio_bstr_write(out, "<span class=\"tok-property\">", 27);
+        out = fio_bstr_write(out, s + start, tlen);
+        out = fio_bstr_write(out, "</span>", 7);
+        after_decl = 0;
+      } else if (after_decl || is_all_caps_ident(s + start, tlen)) {
+        out = fio_bstr_write(out, "<span class=\"tok-number\">", 25);
+        out = fio_bstr_write(out, s + start, tlen);
+        out = fio_bstr_write(out, "</span>", 7);
+        after_decl = 0;
       } else {
         out = fio_bstr_write(out, s + start, tlen);
+        after_decl = 0;
       }
+      after_dot = 0;
       continue;
+    }
+    /* Dot member access marker */
+    if (s[i] == '.') {
+      out = fio_bstr_write(out, s + i, 1);
+      after_dot = 1;
+      after_decl = 0;
+      i++;
+      continue;
+    }
+    /* Operators (single/multi char, excluding punctuation delimiters) */
+    if (s[i] == '=' || s[i] == '!' || s[i] == '|' || s[i] == '?' ||
+        s[i] == '+' || s[i] == '-' || s[i] == '*' || s[i] == '/' ||
+        s[i] == '%') {
+      size_t start = i;
+      while (i < len && (s[i] == '=' || s[i] == '!' || s[i] == '|' ||
+                         s[i] == '?' || s[i] == '+' || s[i] == '-' ||
+                         s[i] == '*' || s[i] == '/' || s[i] == '%' ||
+                         s[i] == '>')) {
+        i++;
+      }
+      out = fio_bstr_write(out, "<span class=\"tok-operator\">", 27);
+      out = fio_bstr_write(out, s + start, i - start);
+      out = fio_bstr_write(out, "</span>", 7);
+      after_dot = 0;
+      after_decl = 0;
+      continue;
+    }
+    if (s[i] != ' ' && s[i] != '\t' && s[i] != '\r') {
+      after_dot = 0;
+      after_decl = 0;
     }
     out = fio_bstr_write(out, s + i, 1);
     i++;
@@ -361,7 +535,9 @@ char *blog_enhance_post_html(const char *html, size_t len) {
           size_t open_code_len = (size_t)((code_gt + 1) - (html + i + 5));
           size_t body_len = (size_t)(close_code - code_body);
 
-          int do_hl = 0;
+          unsigned int hl_mode = HL_MODE_NONE;
+          const char *lang_ptr = NULL;
+          size_t lang_len = 0;
           const char *cls = NULL;
           size_t clen = 0;
           if (find_html_attr(html + i + 5, open_code_len, "class", &cls, &clen) &&
@@ -371,16 +547,38 @@ char *blog_enhance_post_html(const char *html, size_t len) {
             const char *sp = (const char *)memchr(lang, ' ', llen);
             if (sp)
               llen = (size_t)(sp - lang);
-            do_hl = is_highlight_lang(lang, llen);
+            if (is_safe_lang_badge(lang, llen)) {
+              lang_ptr = lang;
+              lang_len = llen;
+            }
+            hl_mode = get_highlight_mode(lang, llen);
           }
 
-          out = fio_bstr_write(out, "<div class=\"copy-code-wrapper\"><pre class=\"copy-code-block\">", 60);
+          size_t line_count = count_code_lines(code_body, body_len);
+          char wrap_open[160];
+          int wn = snprintf(wrap_open,
+                            sizeof(wrap_open),
+                            "<div class=\"copy-code-wrapper\" data-lines=\"%zu\">",
+                            line_count);
+          if (wn > 0 && (size_t)wn < sizeof(wrap_open))
+            out = fio_bstr_write(out, wrap_open, (size_t)wn);
+          else
+            out = fio_bstr_write(out, "<div class=\"copy-code-wrapper\">", 31);
+          out = fio_bstr_write(out, "<pre class=\"copy-code-block\">", 29);
           out = fio_bstr_write(out, html + i + 5, open_code_len);
-          if (do_hl)
-            out = append_highlighted_code(out, code_body, body_len);
+          if (hl_mode != HL_MODE_NONE)
+            out = append_highlighted_code(out, code_body, body_len, hl_mode);
           else
             out = fio_bstr_write(out, code_body, body_len);
           out = fio_bstr_write(out, "</code></pre>", 13);
+          if (lang_ptr && lang_len > 0) {
+            out = fio_bstr_write(out, "<span class=\"code-lang\" aria-hidden=\"true\">", 43);
+            for (size_t li = 0; li < lang_len; ++li) {
+              char uc = (char)toupper((unsigned char)lang_ptr[li]);
+              out = fio_bstr_write(out, &uc, 1);
+            }
+            out = fio_bstr_write(out, "</span>", 7);
+          }
           out = fio_bstr_write(out, COPY_BTN_HTML, sizeof(COPY_BTN_HTML) - 1);
           out = fio_bstr_write(out, "</div>", 6);
 

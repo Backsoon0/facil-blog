@@ -328,6 +328,102 @@ static char *append_search_toggle(char *out, const i18n_strings_s *tr) {
   return out;
 }
 
+static char *append_music_toggle(char *out, const i18n_strings_s *tr) {
+  out = BSTR_LIT(out, "<button type=\"button\" id=\"music-toggle\" class=\"music-toggle\" "
+                      "aria-expanded=\"false\" aria-label=\"");
+  out = bstr_append_html_esc_cstr(out, tr->music_aria);
+  out = BSTR_LIT(out, "\" title=\"");
+  out = bstr_append_html_esc_cstr(out, tr->music_aria);
+  out = BSTR_LIT(
+      out,
+      "\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\">"
+      "<path d=\"M6.5 11.75V4.25L13 2.75V10.25\" stroke=\"currentColor\" stroke-width=\"1.35\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path>"
+      "<circle cx=\"4.75\" cy=\"11.75\" r=\"1.75\" stroke=\"currentColor\" stroke-width=\"1.35\"></circle>"
+      "<circle cx=\"11.25\" cy=\"10.25\" r=\"1.75\" stroke=\"currentColor\" stroke-width=\"1.35\"></circle>"
+      "</svg></button>");
+  return out;
+}
+
+static char *bstr_append_music_config_attr(char *out, const blog_config_s *cfg) {
+  char *json = NULL;
+  char vbuf[32];
+  snprintf(vbuf, sizeof(vbuf), "%.2f", cfg->music_volume);
+
+  int has_local = cfg->music_local_enabled ? 1 : 0;
+  int has_meting = (cfg->music_meting_enabled && cfg->music_meting_api[0] &&
+                    cfg->music_meting_id[0])
+                       ? 1
+                       : 0;
+  const char *eff_mode = cfg->music_mode[0] ? cfg->music_mode : "local";
+  if (strcmp(eff_mode, "meting") == 0 && !has_meting && has_local)
+    eff_mode = "local";
+  else if (strcmp(eff_mode, "local") == 0 && !has_local && has_meting)
+    eff_mode = "meting";
+
+  json = BSTR_LIT(json, "{\"mode\":\"");
+  json = bstr_append_json_escaped(json, eff_mode);
+  json = BSTR_LIT(json, "\",\"localEnabled\":");
+  json = BSTR_CSTR(json, has_local ? "true" : "false");
+  json = BSTR_LIT(json, ",\"metingEnabled\":");
+  json = BSTR_CSTR(json, has_meting ? "true" : "false");
+  json = BSTR_LIT(json, ",\"playlistUrl\":\"");
+  json = bstr_append_json_escaped(json,
+                                  cfg->music_playlist_url[0] ? cfg->music_playlist_url
+                                                             : "/data/playlist.json");
+  json = BSTR_LIT(json, "\",\"volume\":");
+  json = BSTR_CSTR(json, vbuf);
+  json = BSTR_LIT(json, ",\"playMode\":\"");
+  json = bstr_append_json_escaped(json,
+                                  cfg->music_play_mode[0] ? cfg->music_play_mode : "random");
+  json = BSTR_LIT(json, "\",\"showLyrics\":");
+  json = BSTR_CSTR(json, cfg->music_show_lyrics ? "true" : "false");
+  json = BSTR_LIT(json, ",\"floatingLyrics\":");
+  json = BSTR_CSTR(json, cfg->music_floating_lyrics ? "true" : "false");
+  if (has_meting) {
+    json = BSTR_LIT(json, ",\"meting\":{\"api\":\"");
+    json = bstr_append_json_escaped(json, cfg->music_meting_api);
+    json = BSTR_LIT(json, "\",\"server\":\"");
+    json = bstr_append_json_escaped(json, cfg->music_meting_server);
+    json = BSTR_LIT(json, "\",\"type\":\"");
+    json = bstr_append_json_escaped(json, cfg->music_meting_type);
+    json = BSTR_LIT(json, "\",\"id\":\"");
+    json = bstr_append_json_escaped(json, cfg->music_meting_id);
+    if (cfg->music_meting_auth[0]) {
+      json = BSTR_LIT(json, "\",\"auth\":\"");
+      json = bstr_append_json_escaped(json, cfg->music_meting_auth);
+    }
+    json = BSTR_LIT(json, "\",\"fallbackApis\":[");
+    const char *p = cfg->music_meting_fallbacks;
+    int first = 1;
+    while (p && *p) {
+      const char *nl = strchr(p, '\n');
+      size_t len = nl ? (size_t)(nl - p) : strlen(p);
+      if (len > 0) {
+        char tmp[256];
+        if (len >= sizeof(tmp))
+          len = sizeof(tmp) - 1;
+        memcpy(tmp, p, len);
+        tmp[len] = '\0';
+        if (!first)
+          json = BSTR_LIT(json, ",");
+        first = 0;
+        json = BSTR_LIT(json, "\"");
+        json = bstr_append_json_escaped(json, tmp);
+        json = BSTR_LIT(json, "\"");
+      }
+      if (!nl)
+        break;
+      p = nl + 1;
+    }
+    json = BSTR_LIT(json, "]}");
+  }
+  json = BSTR_LIT(json, "}");
+
+  out = bstr_append_html_escaped(out, json, fio_bstr_len(json));
+  fio_bstr_free(json);
+  return out;
+}
+
 static char *append_theme_toggle(char *out, const i18n_strings_s *tr) {
   out = BSTR_LIT(out, "<button id=\"theme-toggle\" class=\"theme-toggle\" aria-label=\"");
   out = bstr_append_html_esc_cstr(out, tr->theme_aria);
@@ -390,7 +486,8 @@ static char *append_html_head(char *out,
                               const char *updated_date_raw,
                               const char *image_url,
                               int is_post,
-                              int load_katex) {
+                              int load_katex,
+                              int load_bangumi) {
   const blog_config_s *cfg = &snap->config;
   const i18n_strings_s *tr = i18n_get(lang);
   const char *effective_image = (image_url && image_url[0])
@@ -603,6 +700,13 @@ static char *append_html_head(char *out,
     out = BSTR_CSTR(out, ver_buf);
     out = BSTR_LIT(out, "\">\n");
   }
+  if (load_bangumi) {
+    out = BSTR_LIT(out, "<link rel=\"stylesheet\" href=\"");
+    out = BSTR_CSTR(out, snap->assets.bangumi_css);
+    out = BSTR_LIT(out, "?v=");
+    out = BSTR_CSTR(out, ver_buf);
+    out = BSTR_LIT(out, "\">\n");
+  }
   if (load_katex) {
     out = BSTR_LIT(out, "<link rel=\"stylesheet\" href=\"/vendor/katex/katex.min.css?v=");
     out = BSTR_CSTR(out, ver_buf);
@@ -622,6 +726,14 @@ static char *append_html_head(char *out,
   out = BSTR_CSTR(out, cfg->toc ? "true" : "false");
   out = BSTR_LIT(out, "\" data-copy-code=\"");
   out = BSTR_CSTR(out, cfg->copy_code ? "enabled" : "disabled");
+  out = BSTR_LIT(out, "\" data-code-fold=\"");
+  out = BSTR_CSTR(out, cfg->code_fold ? "true" : "false");
+  {
+    char flbuf[16];
+    snprintf(flbuf, sizeof(flbuf), "%d", cfg->code_fold_lines > 0 ? cfg->code_fold_lines : 15);
+    out = BSTR_LIT(out, "\" data-code-fold-lines=\"");
+    out = BSTR_CSTR(out, flbuf);
+  }
   out = BSTR_LIT(out, "\" data-image-viewer=\"");
   out = BSTR_CSTR(out, cfg->image_viewer ? "true" : "false");
   out = BSTR_LIT(out, "\" data-search=\"");
@@ -631,6 +743,24 @@ static char *append_html_head(char *out,
     out = BSTR_CSTR(out, snap->assets.search_js);
     out = BSTR_LIT(out, "?v=");
     out = BSTR_CSTR(out, ver_buf);
+  }
+  out = BSTR_LIT(out, "\" data-music=\"");
+  out = BSTR_CSTR(out, cfg->music_enabled ? "true" : "false");
+  if (cfg->music_enabled) {
+    out = BSTR_LIT(out, "\" data-css-music=\"");
+    out = BSTR_CSTR(out, snap->assets.music_css);
+    out = BSTR_LIT(out, "?v=");
+    out = BSTR_CSTR(out, ver_buf);
+    out = BSTR_LIT(out, "\" data-js-music=\"");
+    out = BSTR_CSTR(out, snap->assets.music_js);
+    out = BSTR_LIT(out, "?v=");
+    out = BSTR_CSTR(out, ver_buf);
+    out = BSTR_LIT(out, "\" data-partial-music=\"");
+    out = BSTR_CSTR(out, (lang == BLOG_LANG_EN) ? "/en/partials/music.html?v="
+                                                : "/partials/music.html?v=");
+    out = BSTR_CSTR(out, ver_buf);
+    out = BSTR_LIT(out, "\" data-music-config=\"");
+    out = bstr_append_music_config_attr(out, cfg);
   }
   if (snap->dev_mode) {
     out = BSTR_LIT(out, "\" data-hmr=\"true");
@@ -658,6 +788,8 @@ static char *append_header(char *out,
   if (is_home)
     out = BSTR_LIT(out, "</h1>");
   out = BSTR_LIT(out, "<div class=\"header-actions\">");
+  if (cfg->music_enabled)
+    out = append_music_toggle(out, tr);
   if (cfg->search)
     out = append_search_toggle(out, tr);
   out = append_lang_toggle(out, tr, other_path, "lang-toggle");
@@ -705,6 +837,13 @@ static char *append_footer(char *out,
   out = bstr_append_html_esc_cstr(out, cfg->site_author);
   out = BSTR_LIT(out, "</div><div class=\"powered-by\">");
   out = append_lang_toggle(out, tr, other_path, "footer-lang");
+  if (cfg->bangumi_enabled) {
+    out = BSTR_LIT(out, " &middot; <a href=\"");
+    out = BSTR_CSTR(out, (lang == BLOG_LANG_EN) ? "/en/bangumi/" : "/bangumi/");
+    out = BSTR_LIT(out, "\">");
+    out = bstr_append_html_esc_cstr(out, tr->bangumi_label);
+    out = BSTR_LIT(out, "</a>");
+  }
   out = BSTR_LIT(out, " &middot; <a href=\"");
   out = BSTR_CSTR(out, lang_rss_path(lang));
   out = BSTR_LIT(out, "\">RSS</a> &middot; ");
@@ -778,7 +917,8 @@ static char *append_html_tail(char *out,
                               const blog_snapshot_s *snap,
                               blog_lang_e lang,
                               int is_post,
-                              unsigned int post_features) {
+                              unsigned int post_features,
+                              int load_bangumi) {
   const blog_config_s *cfg = &snap->config;
   const i18n_strings_s *tr = i18n_get(lang);
   char ver_buf[24];
@@ -803,6 +943,8 @@ static char *append_html_tail(char *out,
     if ((post_features & BLOG_FEAT_MATH) && cfg->katex)
       out = append_script_tag(out, "/vendor/katex/katex.min.js", ver_buf, NULL);
   }
+  if (load_bangumi)
+    out = append_script_tag(out, snap->assets.bangumi_js, ver_buf, "bangumi");
   if (snap->dev_mode)
     out = append_script_tag(out, snap->assets.hmr_js, ver_buf, NULL);
   return BSTR_LIT(out, "</body>\n</html>\n");
@@ -834,6 +976,7 @@ char *render_home_page(const blog_snapshot_s *snap, blog_lang_e lang) {
                          NULL,
                          NULL,
                          NULL,
+                         0,
                          0,
                          0);
   out = BSTR_LIT(out, "<div class=\"page-content\">\n");
@@ -901,7 +1044,302 @@ char *render_home_page(const blog_snapshot_s *snap, blog_lang_e lang) {
   out = BSTR_LIT(out, "</main>\n<div>\n");
   out = append_footer(out, cfg, lang, other_path);
   out = BSTR_LIT(out, "</div>\n</div>\n");
-  out = append_html_tail(out, snap, lang, 0, 0);
+  out = append_html_tail(out, snap, lang, 0, 0, 0);
+  return out;
+}
+
+char *render_bangumi_page(const blog_snapshot_s *snap, blog_lang_e lang) {
+  const blog_config_s *cfg = &snap->config;
+  const i18n_strings_s *tr = i18n_get(lang);
+  const char *self_path = (lang == BLOG_LANG_EN) ? "/en/bangumi/" : "/bangumi/";
+  const char *other_path = (lang == BLOG_LANG_EN) ? "/bangumi/" : "/en/bangumi/";
+  char full_title[256];
+  snprintf(full_title,
+           sizeof(full_title),
+           "%s · %s",
+           tr->bangumi_title,
+           cfg_title(cfg, lang));
+
+  char *out = NULL;
+  out = append_html_head(out,
+                         snap,
+                         lang,
+                         full_title,
+                         tr->bangumi_title,
+                         tr->bangumi_desc,
+                         self_path,
+                         "/bangumi/",
+                         "/en/bangumi/",
+                         "website",
+                         NULL,
+                         NULL,
+                         NULL,
+                         0,
+                         0,
+                         1);
+  out = BSTR_LIT(out, "<div class=\"page-content bangumi-page\">\n");
+  out = BSTR_LIT(out, GRADIENT_MASK_HTML);
+  out = BSTR_LIT(out, "\n<div>\n");
+  out = append_header(out, cfg, lang, other_path, 0);
+  out = BSTR_LIT(out, "</div>\n<main>\n");
+  out = append_back_button(out, lang, tr);
+  out = BSTR_LIT(out, "\n<div class=\"bangumi-head\">\n<div class=\"bangumi-head-top\">"
+                      "<h1>");
+  out = bstr_append_html_esc_cstr(out, tr->bangumi_title);
+  out = BSTR_LIT(out, "</h1><div class=\"bangumi-head-meta\">");
+  if (cfg->bangumi_user_id[0]) {
+    out = BSTR_LIT(out, "<a href=\"https://bgm.tv/user/");
+    out = bstr_append_html_esc_cstr(out, cfg->bangumi_user_id);
+    out = BSTR_LIT(out, "\" target=\"_blank\" rel=\"noopener noreferrer\" "
+                        "class=\"bangumi-source-link\">Bangumi</a>");
+  }
+  out = BSTR_LIT(out, "</div></div></div>\n"
+                      "<div id=\"bangumi-root\" class=\"bangumi-root\" data-user=\"");
+  out = bstr_append_html_esc_cstr(out, cfg->bangumi_user_id);
+  out = BSTR_LIT(out, "\" data-api=\"");
+  out = bstr_append_html_esc_cstr(out, cfg->bangumi_api_url);
+  out = BSTR_LIT(out, "\" data-subject=\"");
+  out = bstr_append_html_esc_cstr(out, cfg->bangumi_subject_base_url);
+  out = BSTR_LIT(out, "\" data-nsfw=\"");
+  out = bstr_append_html_esc_cstr(out, cfg->bangumi_nsfw);
+  out = BSTR_LIT(out, "\"></div>\n<div class=\"placeholder\"></div>\n</main>\n<div>\n");
+  out = append_footer(out, cfg, lang, other_path);
+  out = BSTR_LIT(out, "</div>\n</div>\n");
+  out = append_html_tail(out, snap, lang, 0, 0, 1);
+  return out;
+}
+
+char *render_music_partial(const blog_snapshot_s *snap, blog_lang_e lang) {
+  const blog_config_s *cfg = &snap->config;
+  int en = (lang == BLOG_LANG_EN);
+  int has_local = cfg->music_local_enabled ? 1 : 0;
+  int has_meting = (cfg->music_meting_enabled && cfg->music_meting_api[0] &&
+                    cfg->music_meting_id[0])
+                       ? 1
+                       : 0;
+
+  const char *t_player = en ? "Music player" : "音乐播放器";
+  const char *t_no_playing = en ? "Not playing" : "未在播放";
+  const char *t_lrc_short = en ? "LRC" : "词";
+  const char *t_lrc_title = en ? "Lyrics" : "歌词";
+  const char *t_mute = en ? "Mute" : "静音";
+  const char *t_mode = en ? "Play mode" : "播放模式";
+  const char *t_prev = en ? "Previous" : "上一首";
+  const char *t_play = en ? "Play" : "播放";
+  const char *t_next = en ? "Next" : "下一首";
+  const char *t_list = en ? "Playlist" : "播放列表";
+  const char *t_local = en ? "Local" : "本地";
+  const char *t_filter = en ? "Filter track or artist…" : "筛选歌曲或歌手…";
+  const char *t_no_songs = en ? "Playlist is empty" : "歌单为空";
+  const char *t_fl_label = en ? "Floating lyrics" : "悬浮歌词";
+  const char *t_fl_close = en ? "Close floating lyrics" : "关闭悬浮歌词";
+
+  char *out = NULL;
+  out = BSTR_LIT(out, "<div class=\"music-panel\" id=\"music-panel\" role=\"dialog\" "
+                      "aria-modal=\"false\" aria-label=\"");
+  out = bstr_append_html_esc_cstr(out, t_player);
+  out = BSTR_LIT(out, "\">");
+
+  /* Top row: circular cover + title/artist + lyrics toggle */
+  out = BSTR_LIT(
+      out,
+      "<div class=\"music-top\">"
+      "<div class=\"music-cover\">"
+      "<img class=\"music-cover-img\" alt=\"\" referrerpolicy=\"strict-origin-when-cross-origin\" decoding=\"async\">"
+      "<svg class=\"music-cover-fallback\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\">"
+      "<path d=\"M6.5 11.75V4.25L13 2.75V10.25\" stroke=\"currentColor\" stroke-width=\"1.35\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path>"
+      "<circle cx=\"4.75\" cy=\"11.75\" r=\"1.75\" stroke=\"currentColor\" stroke-width=\"1.35\"></circle>"
+      "<circle cx=\"11.25\" cy=\"10.25\" r=\"1.75\" stroke=\"currentColor\" stroke-width=\"1.35\"></circle>"
+      "</svg></div>"
+      "<div class=\"music-meta\">"
+      "<div class=\"music-title\">");
+  out = bstr_append_html_esc_cstr(out, t_no_playing);
+  out = BSTR_LIT(out, "</div><div class=\"music-artist\"></div></div>");
+
+  if (cfg->music_show_lyrics) {
+    out = BSTR_LIT(out, "<button type=\"button\" class=\"music-icon-btn music-lrc-btn\" "
+                        "data-music-act=\"lrc\" title=\"");
+    out = bstr_append_html_esc_cstr(out, t_lrc_title);
+    out = BSTR_LIT(out, "\" aria-label=\"");
+    out = bstr_append_html_esc_cstr(out, t_lrc_title);
+    out = BSTR_LIT(out, "\">");
+    out = bstr_append_html_esc_cstr(out, t_lrc_short);
+    out = BSTR_LIT(out, "</button>");
+  }
+  out = BSTR_LIT(out, "</div>");
+
+  /* Progress & volume */
+  out = BSTR_LIT(
+      out,
+      "<div class=\"music-progress-wrap\">"
+      "<div class=\"music-slider\" data-music-el=\"prog\" role=\"slider\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"0\" tabindex=\"0\">"
+      "<div class=\"music-slider-track\"><div class=\"music-slider-fill\" data-music-el=\"prog-fill\"></div></div></div>"
+      "<div class=\"music-time-row\">"
+      "<span data-music-el=\"time\">0:00 / 0:00</span>"
+      "<div class=\"music-volume\">"
+      "<button type=\"button\" class=\"music-icon-btn music-vol-btn\" data-music-act=\"mute\" title=\"");
+  out = bstr_append_html_esc_cstr(out, t_mute);
+  out = BSTR_LIT(out, "\" aria-label=\"");
+  out = bstr_append_html_esc_cstr(out, t_mute);
+  out = BSTR_LIT(
+      out,
+      "\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\">"
+      "<path d=\"M3 6.2H5.6L8.8 3.5V12.5L5.6 9.8H3V6.2Z\" stroke=\"currentColor\" stroke-width=\"1.25\" stroke-linejoin=\"round\"></path>"
+      "<path class=\"vol-wave\" d=\"M11 5.6C11.9 6.5 11.9 9.5 11 10.4\" stroke=\"currentColor\" stroke-width=\"1.25\" stroke-linecap=\"round\"></path>"
+      "<path class=\"vol-mute\" d=\"M11 6L13.8 10M13.8 6L11 10\" stroke=\"currentColor\" stroke-width=\"1.25\" stroke-linecap=\"round\" style=\"display:none\"></path>"
+      "</svg></button>"
+      "<div class=\"music-slider music-vol-slider\" data-music-el=\"vol\" role=\"slider\" aria-valuemin=\"0\" aria-valuemax=\"100\" tabindex=\"0\">"
+      "<div class=\"music-slider-track\"><div class=\"music-slider-fill\" data-music-el=\"vol-fill\"></div></div></div>"
+      "</div></div></div>");
+
+  /* Controls row */
+  out = BSTR_LIT(out, "<div class=\"music-controls\">");
+
+  out = BSTR_LIT(out, "<button type=\"button\" class=\"music-icon-btn\" data-music-act=\"mode\" title=\"");
+  out = bstr_append_html_esc_cstr(out, t_mode);
+  out = BSTR_LIT(out, "\" aria-label=\"");
+  out = bstr_append_html_esc_cstr(out, t_mode);
+  out = BSTR_LIT(
+      out,
+      "\">"
+      "<svg class=\"ico-mode-list\" width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\">"
+      "<path d=\"M11.5 2.5L13.5 4.5L11.5 6.5M2.5 7.5V6C2.5 5.17 3.17 4.5 4 4.5H13.5M4.5 13.5L2.5 11.5L4.5 9.5M13.5 8.5V10C13.5 10.83 12.83 11.5 12 11.5H2.5\" stroke=\"currentColor\" stroke-width=\"1.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path>"
+      "</svg>"
+      "<svg class=\"ico-mode-one\" width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\" style=\"display:none\">"
+      "<path d=\"M11.5 2.5L13.5 4.5L11.5 6.5M2.5 7.5V6C2.5 5.17 3.17 4.5 4 4.5H13.5M4.5 13.5L2.5 11.5L4.5 9.5M13.5 8.5V10C13.5 10.83 12.83 11.5 12 11.5H2.5M8 6.4V9.8M7.1 7.1L8 6.4\" stroke=\"currentColor\" stroke-width=\"1.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path>"
+      "</svg>"
+      "<svg class=\"ico-mode-random\" width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\" style=\"display:none\">"
+      "<path d=\"M2.5 4.5H4.8L10.5 11.5H13.5M11.7 9.8L13.5 11.5L11.7 13.2M2.5 11.5H4.8L6.6 9.3M9.1 6.2L10.5 4.5H13.5M11.7 2.8L13.5 4.5L11.7 6.2\" stroke=\"currentColor\" stroke-width=\"1.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path>"
+      "</svg></button>");
+
+  out = BSTR_LIT(out, "<button type=\"button\" class=\"music-icon-btn\" data-music-act=\"prev\" title=\"");
+  out = bstr_append_html_esc_cstr(out, t_prev);
+  out = BSTR_LIT(out, "\" aria-label=\"");
+  out = bstr_append_html_esc_cstr(out, t_prev);
+  out = BSTR_LIT(
+      out,
+      "\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\">"
+      "<rect x=\"3.5\" y=\"3.5\" width=\"1.4\" height=\"9\" rx=\"0.6\" fill=\"currentColor\"></rect>"
+      "<path d=\"M12.2 3.8L5.8 8L12.2 12.2V3.8Z\" fill=\"currentColor\"></path>"
+      "</svg></button>");
+
+  out = BSTR_LIT(out, "<button type=\"button\" class=\"music-icon-btn music-play-btn\" data-music-act=\"play\" title=\"");
+  out = bstr_append_html_esc_cstr(out, t_play);
+  out = BSTR_LIT(out, "\" aria-label=\"");
+  out = bstr_append_html_esc_cstr(out, t_play);
+  out = BSTR_LIT(
+      out,
+      "\"><svg class=\"ico-play\" width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\">"
+      "<path d=\"M5 3.5L12.5 8L5 12.5V3.5Z\" fill=\"currentColor\"></path></svg>"
+      "<svg class=\"ico-pause\" width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\" style=\"display:none\">"
+      "<rect x=\"4.5\" y=\"3.5\" width=\"2.5\" height=\"9\" rx=\"0.7\" fill=\"currentColor\"></rect>"
+      "<rect x=\"9\" y=\"3.5\" width=\"2.5\" height=\"9\" rx=\"0.7\" fill=\"currentColor\"></rect></svg></button>");
+
+  out = BSTR_LIT(out, "<button type=\"button\" class=\"music-icon-btn\" data-music-act=\"next\" title=\"");
+  out = bstr_append_html_esc_cstr(out, t_next);
+  out = BSTR_LIT(out, "\" aria-label=\"");
+  out = bstr_append_html_esc_cstr(out, t_next);
+  out = BSTR_LIT(
+      out,
+      "\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\">"
+      "<rect x=\"11.1\" y=\"3.5\" width=\"1.4\" height=\"9\" rx=\"0.6\" fill=\"currentColor\"></rect>"
+      "<path d=\"M3.8 3.8L10.2 8L3.8 12.2V3.8Z\" fill=\"currentColor\"></path>"
+      "</svg></button>");
+
+  out = BSTR_LIT(out, "<button type=\"button\" class=\"music-icon-btn\" data-music-act=\"list\" title=\"");
+  out = bstr_append_html_esc_cstr(out, t_list);
+  out = BSTR_LIT(out, "\" aria-label=\"");
+  out = bstr_append_html_esc_cstr(out, t_list);
+  out = BSTR_LIT(
+      out,
+      "\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\">"
+      "<path d=\"M2.5 4.5H13.5M2.5 8H13.5M2.5 11.5H9.5\" stroke=\"currentColor\" stroke-width=\"1.35\" stroke-linecap=\"round\"></path>"
+      "</svg></button></div>");
+
+  out = BSTR_LIT(out, "<div class=\"music-status\" data-music-el=\"status\"></div>");
+
+  /* Lyrics drawer */
+  if (cfg->music_show_lyrics) {
+    out = BSTR_LIT(out, "<div class=\"music-drawer\" data-music-el=\"lrc-drawer\">"
+                        "<div class=\"music-lyrics-viewport\" data-music-el=\"lrc-viewport\"></div></div>");
+  }
+
+  /* Playlist drawer (pre-rendered local tracks when enabled) */
+  out = BSTR_LIT(out, "<div class=\"music-drawer\" data-music-el=\"list-drawer\">"
+                      "<div class=\"music-list-toolbar\">");
+  if (has_local && has_meting) {
+    out = BSTR_LIT(out, "<div class=\"music-sources\">"
+                        "<button type=\"button\" class=\"music-source-btn is-active\" data-music-src=\"local\">");
+    out = bstr_append_html_esc_cstr(out, t_local);
+    out = BSTR_LIT(out, "</button>"
+                        "<button type=\"button\" class=\"music-source-btn\" data-music-src=\"meting\">Meting</button>"
+                        "</div>");
+  }
+  out = BSTR_LIT(out, "<input type=\"search\" class=\"music-filter\" data-music-el=\"filter\" autocomplete=\"off\" placeholder=\"");
+  out = bstr_append_html_esc_cstr(out, t_filter);
+  out = BSTR_LIT(out, "\"></div><div class=\"music-playlist\" data-music-el=\"playlist\" role=\"listbox\">");
+
+  if (!has_local) {
+    /* Meting-only mode: list is populated dynamically when player opens */
+  } else if (snap->music_track_count == 0) {
+    out = BSTR_LIT(out, "<div class=\"music-lyrics-empty\">");
+    out = bstr_append_html_esc_cstr(out, t_no_songs);
+    out = BSTR_LIT(out, "</div>");
+  } else {
+    char ibuf[24];
+    for (size_t i = 0; i < snap->music_track_count; ++i) {
+      const blog_music_track_s *tr = &snap->music_tracks[i];
+      snprintf(ibuf, sizeof(ibuf), "%zu", i);
+      out = BSTR_LIT(out, "<button type=\"button\" class=\"music-track-item\" role=\"option\" aria-selected=\"false\" data-index=\"");
+      out = BSTR_CSTR(out, ibuf);
+      out = BSTR_LIT(out, "\" data-url=\"");
+      out = bstr_append_html_esc_cstr(out, tr->url);
+      if (tr->cover && tr->cover[0]) {
+        out = BSTR_LIT(out, "\" data-cover=\"");
+        out = bstr_append_html_esc_cstr(out, tr->cover);
+      }
+      if (tr->lrc && tr->lrc[0]) {
+        out = BSTR_LIT(out, "\" data-lrc=\"");
+        out = bstr_append_html_esc_cstr(out, tr->lrc);
+      }
+      out = BSTR_LIT(out, "\"><span class=\"music-track-name\">");
+      out = bstr_append_html_esc_cstr(out, tr->name);
+      out = BSTR_LIT(out, "</span><span class=\"music-track-artist\">");
+      out = bstr_append_html_esc_cstr(out, tr->artist);
+      out = BSTR_LIT(out, "</span></button>");
+    }
+  }
+  out = BSTR_LIT(out, "</div></div></div>");
+
+  /* Fallback FAB for pages without header #music-toggle (e.g., post pages) */
+  out = BSTR_LIT(out, "<button type=\"button\" id=\"music-fab\" class=\"music-fab\" aria-label=\"");
+  out = bstr_append_html_esc_cstr(out, t_player);
+  out = BSTR_LIT(out, "\" title=\"");
+  out = bstr_append_html_esc_cstr(out, t_player);
+  out = BSTR_LIT(
+      out,
+      "\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\">"
+      "<path d=\"M6.5 11.75V4.25L13 2.75V10.25\" stroke=\"currentColor\" stroke-width=\"1.35\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path>"
+      "<circle cx=\"4.75\" cy=\"11.75\" r=\"1.75\" stroke=\"currentColor\" stroke-width=\"1.35\"></circle>"
+      "<circle cx=\"11.25\" cy=\"10.25\" r=\"1.75\" stroke=\"currentColor\" stroke-width=\"1.35\"></circle>"
+      "</svg></button>");
+
+  /* Floating bottom lyrics container */
+  if (cfg->music_floating_lyrics) {
+    out = BSTR_LIT(out, "<div id=\"floating-lyrics\" class=\"floating-lyrics\" role=\"region\" aria-label=\"");
+    out = bstr_append_html_esc_cstr(out, t_fl_label);
+    out = BSTR_LIT(out, "\"><div class=\"floating-lyrics-panel\">"
+                        "<div class=\"floating-lyrics-viewport\"><div class=\"floating-lyrics-track\"></div></div>"
+                        "<button type=\"button\" class=\"floating-lyrics-close\" aria-label=\"");
+    out = bstr_append_html_esc_cstr(out, t_fl_close);
+    out = BSTR_LIT(out, "\" title=\"");
+    out = bstr_append_html_esc_cstr(out, t_fl_close);
+    out = BSTR_LIT(
+        out,
+        "\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\">"
+        "<path d=\"M4 4L12 12M12 4L4 12\" stroke=\"currentColor\" stroke-width=\"1.4\" stroke-linecap=\"round\"></path>"
+        "</svg></button></div></div>");
+  }
   return out;
 }
 
@@ -944,7 +1382,8 @@ char *render_post_page(const blog_snapshot_s *snap,
                          post->updated_date_raw,
                          post->image,
                          1,
-                         use_katex);
+                         use_katex,
+                         0);
   out = BSTR_LIT(out, "<div class=\"post-container\">\n<main>\n<div class=\"prose\">\n");
   out = BSTR_LIT(out, GRADIENT_MASK_HTML);
   out = BSTR_LIT(out, "\n");
@@ -1053,7 +1492,7 @@ char *render_post_page(const blog_snapshot_s *snap,
   out = BSTR_LIT(out, "</div>\n</main>\n");
   out = append_footer(out, cfg, lang, other_path);
   out = BSTR_LIT(out, "</div>\n");
-  out = append_html_tail(out, snap, lang, 1, post->features);
+  out = append_html_tail(out, snap, lang, 1, post->features, 0);
   return out;
 }
 
@@ -1079,6 +1518,7 @@ char *render_404_page(const blog_snapshot_s *snap, blog_lang_e lang) {
                          NULL,
                          NULL,
                          0,
+                         0,
                          0);
   out = BSTR_LIT(out, "<div class=\"page-content\">\n");
   out = BSTR_LIT(out, GRADIENT_MASK_HTML);
@@ -1089,7 +1529,7 @@ char *render_404_page(const blog_snapshot_s *snap, blog_lang_e lang) {
   out = BSTR_LIT(out, "</p>\n</main>\n<div>\n");
   out = append_footer(out, cfg, lang, other_path);
   out = BSTR_LIT(out, "</div>\n</div>\n");
-  out = append_html_tail(out, snap, lang, 0, 0);
+  out = append_html_tail(out, snap, lang, 0, 0, 0);
   return out;
 }
 
@@ -1269,6 +1709,10 @@ char *render_sitemap_xml(const blog_snapshot_s *snap) {
 
   out = append_sitemap_url(out, cfg->site_url, "/", "/", "/en/", latest_date);
   out = append_sitemap_url(out, cfg->site_url, "/en/", "/", "/en/", latest_date);
+  if (cfg->bangumi_enabled) {
+    out = append_sitemap_url(out, cfg->site_url, "/bangumi/", "/bangumi/", "/en/bangumi/", latest_date);
+    out = append_sitemap_url(out, cfg->site_url, "/en/bangumi/", "/bangumi/", "/en/bangumi/", latest_date);
+  }
 
   for (size_t i = 0; i < snap->post_count; ++i) {
     const blog_post_s *p = &snap->posts[i];

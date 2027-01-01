@@ -737,6 +737,16 @@ static void resolve_asset_paths(const char *public_dir, blog_asset_paths_s *out)
                                  "css/post.min.css",
                                  "/css/post.css",
                                  "/css/post.min.css");
+  out->bangumi_css = pick_asset_url(public_dir,
+                                    "css/bangumi.css",
+                                    "css/bangumi.min.css",
+                                    "/css/bangumi.css",
+                                    "/css/bangumi.min.css");
+  out->music_css = pick_asset_url(public_dir,
+                                  "css/music.css",
+                                  "css/music.min.css",
+                                  "/css/music.css",
+                                  "/css/music.min.css");
   out->chiri_js = pick_asset_url(public_dir,
                                  "js/chiri.js",
                                  "js/chiri.min.js",
@@ -772,6 +782,16 @@ static void resolve_asset_paths(const char *public_dir, blog_asset_paths_s *out)
                                   "js/search.min.js",
                                   "/js/search.js",
                                   "/js/search.min.js");
+  out->bangumi_js = pick_asset_url(public_dir,
+                                   "js/bangumi.js",
+                                   "js/bangumi.min.js",
+                                   "/js/bangumi.js",
+                                   "/js/bangumi.min.js");
+  out->music_js = pick_asset_url(public_dir,
+                                 "js/music.js",
+                                 "js/music.min.js",
+                                 "/js/music.js",
+                                 "/js/music.min.js");
   out->hmr_js = pick_asset_url(public_dir,
                                "js/hmr.js",
                                "js/hmr.min.js",
@@ -902,10 +922,135 @@ static void build_slug_table(blog_snapshot_s *snap) {
   }
 }
 
+static char *fiobj_dup_hash_str(FIOBJ obj, const char *key, size_t key_len) {
+  FIOBJ v = fiobj_hash_get2(obj, key, key_len);
+  if (!FIOBJ_TYPE_IS(v, FIOBJ_T_STRING))
+    return NULL;
+  fio_str_info_s s = fiobj2cstr(v);
+  if (!s.buf || !s.len)
+    return NULL;
+  return xstrdup_n(s.buf, s.len);
+}
+
+static int is_safe_media_url(const char *url) {
+  if (!url || !url[0])
+    return 0;
+  if (strncmp(url, "https://", 8) == 0 || strncmp(url, "http://", 7) == 0)
+    return 1;
+  if (url[0] == '/' && url[1] != '/')
+    return 1;
+  return 0;
+}
+
+static void free_music_tracks(blog_music_track_s *tracks, size_t count) {
+  for (size_t i = 0; i < count; ++i) {
+    free(tracks[i].name);
+    free(tracks[i].artist);
+    free(tracks[i].url);
+    free(tracks[i].cover);
+    free(tracks[i].lrc);
+  }
+  free(tracks);
+}
+
+static void load_music_playlist(blog_snapshot_s *snap) {
+  if (!snap->config.music_enabled || !snap->config.music_local_enabled)
+    return;
+  const char *rel = snap->config.music_playlist_url;
+  if (!rel || rel[0] != '/' || strstr(rel, "..") != NULL)
+    return;
+
+  char path[1024];
+  int n = snprintf(path, sizeof(path), "%s%s", snap->config.public_dir, rel);
+  if (n <= 0 || (size_t)n >= sizeof(path))
+    return;
+
+  size_t raw_len = 0;
+  char *raw = read_entire_file(path, &raw_len);
+  if (!raw)
+    return;
+
+  size_t consumed = 0;
+  FIOBJ root = fiobj_json_parse2(raw, raw_len, &consumed);
+  free(raw);
+  if (!FIOBJ_TYPE_IS(root, FIOBJ_T_ARRAY)) {
+    if (!FIOBJ_IS_INVALID(root))
+      fiobj_free(root);
+    return;
+  }
+
+  uint32_t count = fiobj_array_count(root);
+  if (count == 0) {
+    fiobj_free(root);
+    return;
+  }
+
+  blog_music_track_s *tracks =
+      (blog_music_track_s *)calloc(count, sizeof(*tracks));
+  if (!tracks) {
+    fiobj_free(root);
+    return;
+  }
+
+  size_t out_n = 0;
+  for (uint32_t i = 0; i < count; ++i) {
+    FIOBJ item = fiobj_array_get(root, (int32_t)i);
+    if (!FIOBJ_TYPE_IS(item, FIOBJ_T_HASH))
+      continue;
+    char *url = fiobj_dup_hash_str(item, "url", 3);
+    if (!is_safe_media_url(url)) {
+      free(url);
+      continue;
+    }
+    char *name = fiobj_dup_hash_str(item, "name", 4);
+    if (!name)
+      name = fiobj_dup_hash_str(item, "title", 5);
+    char *artist = fiobj_dup_hash_str(item, "artist", 6);
+    if (!artist)
+      artist = fiobj_dup_hash_str(item, "author", 6);
+    char *cover = fiobj_dup_hash_str(item, "cover", 5);
+    if (!cover)
+      cover = fiobj_dup_hash_str(item, "pic", 3);
+    if (cover && !is_safe_media_url(cover)) {
+      free(cover);
+      cover = NULL;
+    }
+    char *lrc = fiobj_dup_hash_str(item, "lrc", 3);
+    if (lrc && (strncmp(lrc, "https://", 8) == 0 ||
+                strncmp(lrc, "http://", 7) == 0 || lrc[0] == '/')) {
+      if (!is_safe_media_url(lrc)) {
+        free(lrc);
+        lrc = NULL;
+      }
+    }
+
+    tracks[out_n].name = name ? name : xstrdup_n("Unknown", 7);
+    tracks[out_n].artist = artist ? artist : xstrdup_n("", 0);
+    tracks[out_n].url = url;
+    tracks[out_n].cover = cover;
+    tracks[out_n].lrc = lrc;
+    out_n++;
+  }
+
+  fiobj_free(root);
+  if (out_n == 0) {
+    free(tracks);
+    return;
+  }
+  snap->music_tracks = tracks;
+  snap->music_track_count = out_n;
+}
+
 static void prerender_snapshot(blog_snapshot_s *snap) {
   for (int l = 0; l < 2; ++l) {
     blog_lang_e lang = (l == 1) ? BLOG_LANG_EN : BLOG_LANG_ZH;
     blog_cached_resp_build(&snap->home[l], render_home_page(snap, lang));
+    if (snap->config.bangumi_enabled)
+      blog_cached_resp_build(&snap->bangumi[l], render_bangumi_page(snap, lang));
+    if (snap->config.music_enabled) {
+      blog_cached_resp_build(&snap->music_partial[l],
+                             render_music_partial(snap, lang));
+    }
     blog_cached_resp_build(&snap->not_found[l], render_404_page(snap, lang));
     blog_cached_resp_build(&snap->rss[l], render_rss_feed(snap, lang));
     blog_cached_resp_build(&snap->atom[l], render_atom_feed(snap, lang));
@@ -936,6 +1081,8 @@ static void blog_snapshot_free(blog_snapshot_s *snap) {
     return;
   for (int l = 0; l < 2; ++l) {
     blog_cached_resp_free(&snap->home[l]);
+    blog_cached_resp_free(&snap->bangumi[l]);
+    blog_cached_resp_free(&snap->music_partial[l]);
     blog_cached_resp_free(&snap->not_found[l]);
     blog_cached_resp_free(&snap->rss[l]);
     blog_cached_resp_free(&snap->atom[l]);
@@ -957,6 +1104,7 @@ static void blog_snapshot_free(blog_snapshot_s *snap) {
   for (size_t i = 0; i < snap->post_count; ++i)
     free_post(&snap->posts[i]);
   free(snap->posts);
+  free_music_tracks(snap->music_tracks, snap->music_track_count);
   free(snap);
 }
 
@@ -1137,6 +1285,7 @@ int blog_store_reload(blog_store_s *store) {
                                               snap->config.public_dir);
 
   build_slug_table(snap);
+  load_music_playlist(snap);
   prerender_snapshot(snap);
 
   fio_thread_mutex_lock(&store->lock);

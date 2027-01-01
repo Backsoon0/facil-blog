@@ -23,6 +23,10 @@ static const i18n_strings_s I18N_ZH = {
     .next_post = "下一篇",
     .powered_prefix = "由 ",
     .powered_suffix = " 驱动",
+    .bangumi_label = "追番",
+    .bangumi_title = "追番记录",
+    .bangumi_desc = "我的 Bangumi 追番记录",
+    .music_aria = "音乐播放器",
 };
 
 static const i18n_strings_s I18N_EN = {
@@ -46,6 +50,10 @@ static const i18n_strings_s I18N_EN = {
     .next_post = "Older",
     .powered_prefix = "Powered by ",
     .powered_suffix = "",
+    .bangumi_label = "Anime",
+    .bangumi_title = "Anime",
+    .bangumi_desc = "My anime tracking list on Bangumi.",
+    .music_aria = "Music player",
 };
 
 const i18n_strings_s *i18n_get(blog_lang_e lang) {

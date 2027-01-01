@@ -7,6 +7,8 @@
 /* All render functions return a facil.io binary string (free with fio_bstr_free).
  * Called during snapshot construction in blog_store_reload(). */
 char *render_home_page(const blog_snapshot_s *snap, blog_lang_e lang);
+char *render_bangumi_page(const blog_snapshot_s *snap, blog_lang_e lang);
+char *render_music_partial(const blog_snapshot_s *snap, blog_lang_e lang);
 char *render_post_page(const blog_snapshot_s *snap,
                        const blog_post_s *post,
                        blog_lang_e lang);
