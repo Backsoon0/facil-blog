@@ -33,10 +33,6 @@ jobs:
         with:
           languages: c-cpp
           queries: security-extended
-          config: |
-            paths-ignore:
-              - third_party
-              - 'third_party/**'
 
       - name: Build project with Makefile
         run: |
@@ -57,8 +53,57 @@ jobs:
             make
           fi
 
-      - name: Perform CodeQL Analysis
+      - name: Perform CodeQL Analysis (generate SARIF)
+        id: codeql_analyze
         uses: github/codeql-action/analyze@v3
         with:
           category: "/language:c-cpp"
-          upload: true
+          output: codeql-results
+          upload: false
+
+      - name: Strip third_party/ findings from SARIF
+        run: |
+          python3 - <<'PY'
+          import json
+          import pathlib
+
+          sarif_path = pathlib.Path("codeql-results/c-cpp.sarif")
+          if not sarif_path.is_file():
+              matches = sorted(pathlib.Path("codeql-results").glob("*.sarif"))
+              if not matches:
+                  raise SystemExit("No SARIF file found under codeql-results/")
+              sarif_path = matches[0]
+
+          data = json.loads(sarif_path.read_text(encoding="utf-8"))
+
+          def is_third_party(uri: str) -> bool:
+              norm = uri.replace("\\", "/").lstrip("./")
+              return norm.startswith("third_party/") or "/third_party/" in norm
+
+          removed = 0
+          kept = 0
+          for run in data.get("runs", []):
+              new_results = []
+              for res in run.get("results", []):
+                  locs = res.get("locations") or []
+                  uris = [
+                      ((loc.get("physicalLocation") or {}).get("artifactLocation") or {}).get("uri", "")
+                      for loc in locs
+                  ]
+                  if uris and all(is_third_party(u) for u in uris):
+                      removed += 1
+                  else:
+                      new_results.append(res)
+                      kept += 1
+              run["results"] = new_results
+
+          out_path = pathlib.Path("codeql-results/filtered.sarif")
+          out_path.write_text(json.dumps(data), encoding="utf-8")
+          print(f"Filtered {sarif_path}: kept {kept}, removed {removed} third_party/ result(s)")
+          PY
+
+      - name: Upload filtered CodeQL SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: codeql-results/filtered.sarif
+          category: "/language:c-cpp"

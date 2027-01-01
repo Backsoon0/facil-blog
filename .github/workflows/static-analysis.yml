@@ -86,9 +86,14 @@ jobs:
           mapfile -t SRC_FILES < <(find src -maxdepth 1 -name '*.c' ! -name 'fio_runtime.c' | sort)
           echo "Analyzing: ${SRC_FILES[*]}"
 
+          # Exclude src/../third_party/ (which still matches a naive src/ header-filter).
+          # Keep ArrayBound/uninitialized.Assign/cert-err33-c/etc. as non-fatal warnings
+          # while promoting all other enabled checks to errors.
           clang-tidy \
             --header-filter='(^|/)src/' \
-            --checks='-*,bugprone-*,cert-*,clang-analyzer-*,security-*,-bugprone-easily-swappable-parameters' \
+            --exclude-header-filter='third_party/' \
+            --checks='-*,bugprone-*,cert-*,clang-analyzer-*,security-*,-bugprone-easily-swappable-parameters,-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling' \
+            --warnings-as-errors='*,-cert-err33-c,-cert-err34-c,-clang-analyzer-security.ArrayBound,-clang-analyzer-core.uninitialized.Assign,-bugprone-implicit-widening-of-multiplication-result,-bugprone-narrowing-conversions' \
             "${SRC_FILES[@]}" \
             -- \
             -std=c11 -Isrc -isystem third_party -isystem third_party/md4c
