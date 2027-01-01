@@ -1,0 +1,99 @@
+/* Instant Search Modal (<chiri-search> using native <dialog>, lazy-loaded on first open) */
+@keyframes chiri-dialog-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+chiri-search { display: contents; }
+
+dialog.chiri-search-dialog {
+  width: min(calc(100% - 2rem), 34rem);
+  max-width: 34rem;
+  max-height: calc(100vh - 3rem);
+  margin: min(14vh, 7rem) auto auto;
+  padding: 0;
+  color: var(--text-primary);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.1);
+  overflow: hidden;
+  box-sizing: border-box;
+
+  &:not([open]) { display: none; }
+  &[open] { display: flex; flex-direction: column; animation: chiri-dialog-in 0.16s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  &::backdrop { background: color-mix(in srgb, var(--bg) 72%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+}
+html.dark dialog.chiri-search-dialog { box-shadow: 0 20px 56px rgba(0, 0, 0, 0.48); }
+
+.chiri-search-header { display: flex; align-items: center; gap: 0.65rem; padding: 0.85rem 1rem; border-bottom: 0.5px solid var(--border); }
+.chiri-search-icon { color: var(--text-secondary); flex-shrink: 0; display: inline-flex; align-items: center; }
+
+.chiri-search-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text-primary);
+  font-family: var(--sans);
+  font-size: var(--font-size-m);
+  line-height: 1.5;
+  padding: 0;
+  &::placeholder { color: var(--text-tertiary); }
+}
+
+.chiri-search-esc {
+  flex-shrink: 0;
+  background: var(--code-block-bg);
+  border: 0.5px solid var(--border);
+  border-radius: 5px;
+  color: var(--text-secondary);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  line-height: 1;
+  padding: 0.3rem 0.45rem;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+  &:hover { color: var(--text-primary); border-color: var(--text-tertiary); }
+}
+
+.chiri-search-results {
+  list-style: none;
+  margin: 0;
+  padding: 0.4rem;
+  max-height: min(56vh, 25rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  mark { background: var(--mark); color: var(--text-primary); border-radius: 2px; padding: 0 1px; }
+}
+
+.chiri-search-item {
+  display: block;
+  padding: 0.65rem 0.75rem;
+  border-radius: 8px;
+  text-decoration: none;
+  color: var(--text-primary);
+  transition: background-color 0.12s ease-out;
+  &:hover, &.active { background: var(--code-block-bg); }
+  &.active .chiri-search-item-title { font-weight: var(--font-weight-bold); }
+}
+
+.chiri-search-item-top { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; }
+.chiri-search-item-title { font-size: var(--font-size-m); font-weight: var(--font-weight-regular); color: var(--text-primary); line-height: 1.45; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chiri-search-item-date { flex-shrink: 0; font-size: var(--font-size-s); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.chiri-search-item-desc { margin: 0.2rem 0 0; font-size: var(--font-size-s); color: var(--text-secondary); line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chiri-search-empty { padding: 2rem 1rem; text-align: center; font-size: var(--font-size-s); color: var(--text-secondary); }
+
+.chiri-search-footer { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.55rem 1rem; border-top: 0.5px solid var(--border); font-size: 0.75rem; color: var(--text-tertiary); }
+.chiri-search-hints {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  kbd { font-family: var(--mono); font-size: 0.7rem; padding: 0.1rem 0.35rem; border: 0.5px solid var(--border); border-radius: 4px; background: var(--code-block-bg); color: var(--text-secondary); margin-right: 0.25rem; }
+}
+
+@media (max-width: 640px) {
+  dialog.chiri-search-dialog { width: calc(100% - 1.7rem); margin-top: 4.5rem; }
+  .chiri-search-hints { display: none; }
+}

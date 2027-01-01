@@ -1,37 +1,21 @@
 /* Chiri minimalist Bangumi page styles — strictly uses global theme variables */
 
+@keyframes bangumi-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.9; } }
+
 .bangumi-page .back-button {
   width: auto;
   margin-bottom: 0.9rem;
   font-style: normal;
   font-family: var(--sans);
   font-size: var(--font-size-s);
-}
-
-.bangumi-page .back-button.fixed-position {
-  top: 6rem;
-  margin-bottom: 0;
-  padding-left: 0.75rem;
+  &.fixed-position { top: 6rem; margin-bottom: 0; padding-left: 0.75rem; }
 }
 
 .bangumi-head {
   margin: 0.25rem 0 1.75rem;
+  h1 { margin: 0; font-size: var(--font-size-l); font-weight: var(--font-weight-bold); letter-spacing: var(--spacing-m); color: var(--text-primary); }
 }
-
-.bangumi-head-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 1rem;
-}
-
-.bangumi-head h1 {
-  margin: 0;
-  font-size: var(--font-size-l);
-  font-weight: var(--font-weight-bold);
-  letter-spacing: var(--spacing-m);
-  color: var(--text-primary);
-}
+.bangumi-head-top { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
 
 .bangumi-source-link {
   font-size: var(--font-size-s);
@@ -39,14 +23,10 @@
   text-decoration: none;
   border-bottom: 1px solid transparent;
   transition: color 0.15s ease, border-color 0.15s ease;
+  &:hover { color: var(--text-primary); border-bottom-color: var(--border); }
 }
 
-.bangumi-source-link:hover {
-  color: var(--text-primary);
-  border-bottom-color: var(--border);
-}
-
-/* Toolbar: status tabs + view/refresh buttons */
+/* Toolbar & Shared Text Buttons */
 .bangumi-toolbar {
   display: flex;
   align-items: center;
@@ -58,21 +38,15 @@
   flex-wrap: wrap;
 }
 
-.bangumi-tabs {
-  display: flex;
-  align-items: center;
-  gap: 1.1rem;
-  flex-wrap: wrap;
-}
+.bangumi-tabs { display: flex; align-items: center; gap: 1.1rem; flex-wrap: wrap; }
+.bangumi-tools { display: inline-flex; align-items: center; gap: 0.85rem; }
 
-.bangumi-tab {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.3rem;
+.bangumi-tab,
+.bangumi-tool-btn,
+.bangumi-page-btn {
   padding: 0;
   background: none;
   border: none;
-  border-bottom: 1.5px solid transparent;
   font-family: var(--sans);
   font-size: var(--font-size-s);
   color: var(--text-secondary);
@@ -80,53 +54,24 @@
   transition: color 0.15s ease, border-color 0.15s ease;
 }
 
-.bangumi-tab:hover {
-  color: var(--text-primary);
-}
-
-.bangumi-tab.active {
-  color: var(--text-primary);
-  font-weight: var(--font-weight-bold);
-  border-bottom-color: var(--text-primary);
-}
-
-.bangumi-tab-count {
-  font-size: 0.78rem;
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-
-.bangumi-tab.active .bangumi-tab-count {
-  color: var(--text-secondary);
-}
-
-.bangumi-tools {
+.bangumi-tab {
   display: inline-flex;
-  align-items: center;
-  gap: 0.85rem;
+  align-items: baseline;
+  gap: 0.3rem;
+  border-bottom: 1.5px solid transparent;
+  &:hover { color: var(--text-primary); }
+  &.active {
+    color: var(--text-primary);
+    font-weight: var(--font-weight-bold);
+    border-bottom-color: var(--text-primary);
+    .bangumi-tab-count { color: var(--text-secondary); }
+  }
 }
-
-.bangumi-tool-btn {
-  padding: 0;
-  background: none;
-  border: none;
-  font-family: var(--sans);
-  font-size: var(--font-size-s);
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: color 0.15s ease;
-}
-
-.bangumi-tool-btn:hover {
-  color: var(--text-primary);
-}
+.bangumi-tab-count { font-size: 0.78rem; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.bangumi-tool-btn:hover { color: var(--text-primary); }
 
 /* Minimalist Cover Grid */
-.bangumi-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1.25rem 1rem;
-}
+.bangumi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.25rem 1rem; }
 
 .bangumi-card {
   display: flex;
@@ -134,6 +79,11 @@
   text-decoration: none;
   color: inherit;
   min-width: 0;
+
+  &:hover {
+    .bangumi-cover img { transform: scale(1.03); &.is-blurred { filter: blur(6px); transform: scale(1.05); } }
+    .bangumi-card-title { opacity: 0.72; }
+  }
 }
 
 .bangumi-cover {
@@ -147,40 +97,19 @@
   display: flex;
   align-items: center;
   justify-content: center;
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: transform 0.25s ease, opacity 0.2s ease;
+    &.is-blurred { filter: blur(14px); transform: scale(1.08); }
+  }
 }
 
-.bangumi-cover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-  transition: transform 0.25s ease, opacity 0.2s ease;
-}
-
-.bangumi-cover img.is-blurred {
-  filter: blur(14px);
-  transform: scale(1.08);
-}
-
-.bangumi-card:hover .bangumi-cover img {
-  transform: scale(1.03);
-}
-
-.bangumi-card:hover .bangumi-cover img.is-blurred {
-  filter: blur(6px);
-  transform: scale(1.05);
-}
-
-.bangumi-cover-empty {
-  color: var(--text-tertiary);
-  font-size: var(--font-size-s);
-}
-
-.bangumi-card-info {
-  padding-top: 0.55rem;
-  min-width: 0;
-}
-
+.bangumi-cover-empty { color: var(--text-tertiary); font-size: var(--font-size-s); }
+.bangumi-card-info { padding-top: 0.55rem; min-width: 0; }
 .bangumi-card-title {
   margin: 0;
   font-size: var(--font-size-s);
@@ -193,34 +122,15 @@
   overflow: hidden;
   transition: opacity 0.15s ease;
 }
+.bangumi-card-meta { margin: 0.2rem 0 0; font-size: 0.78rem; color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.bangumi-card:hover .bangumi-card-title {
-  opacity: 0.72;
-}
-
-.bangumi-card-meta {
-  margin: 0.2rem 0 0;
-  font-size: 0.78rem;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Minimalist List View (mirrors home post-list aesthetic) */
+/* Minimalist List View */
 .bangumi-list {
   list-style: none;
   margin: 0;
   padding: 0;
-}
-
-.bangumi-list:hover .bangumi-row {
-  opacity: 0.4;
-}
-
-.bangumi-list .bangumi-row:hover {
-  opacity: 1;
+  &:hover .bangumi-row { opacity: 0.4; }
+  .bangumi-row:hover { opacity: 1; }
 }
 
 .bangumi-row {
@@ -232,33 +142,11 @@
   color: inherit;
   transition: opacity 0.2s ease-out;
 }
+.bangumi-row-title { font-size: var(--font-size-m); color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 1; }
+.bangumi-row-divider { flex: 1 1 2rem; min-width: 1rem; height: 0.5px; background: var(--border); }
+.bangumi-row-meta { font-size: var(--font-size-s); color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
 
-.bangumi-row-title {
-  font-size: var(--font-size-m);
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-  flex-shrink: 1;
-}
-
-.bangumi-row-divider {
-  flex: 1 1 2rem;
-  min-width: 1rem;
-  height: 0.5px;
-  background: var(--border);
-}
-
-.bangumi-row-meta {
-  font-size: var(--font-size-s);
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-/* Pagination */
+/* Pagination & States */
 .bangumi-pagination {
   display: flex;
   align-items: center;
@@ -269,100 +157,34 @@
   border-top: 1px solid var(--border);
   font-size: var(--font-size-s);
 }
-
 .bangumi-page-btn {
-  padding: 0;
-  background: none;
-  border: none;
-  font-family: var(--sans);
-  font-size: var(--font-size-s);
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: color 0.15s ease;
+  &:hover:not(:disabled) { color: var(--text-primary); }
+  &:disabled { color: var(--text-tertiary); cursor: default; }
 }
-
-.bangumi-page-btn:hover:not(:disabled) {
-  color: var(--text-primary);
-}
-
-.bangumi-page-btn:disabled {
-  color: var(--text-tertiary);
-  cursor: default;
-}
-
-.bangumi-page-info {
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Loading Skeleton, Empty & Error States */
-.bangumi-loading-hint,
-.bangumi-message {
-  margin: 0 0 1.25rem;
-  font-size: var(--font-size-s);
-  color: var(--text-secondary);
-}
-
-.bangumi-error {
-  padding: 2rem 0;
-}
+.bangumi-page-info { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.bangumi-loading-hint, .bangumi-message { margin: 0 0 1.25rem; font-size: var(--font-size-s); color: var(--text-secondary); }
+.bangumi-error { padding: 2rem 0; }
 
 .bangumi-cover-skel,
-.bangumi-line-skel {
-  background: var(--code-block-bg);
-  border-radius: 4px;
-  animation: bangumi-pulse 1.4s ease-in-out infinite;
-}
-
-.bangumi-cover-skel {
-  width: 100%;
-  aspect-ratio: 3 / 4;
-}
-
+.bangumi-line-skel { background: var(--code-block-bg); border-radius: 4px; animation: bangumi-pulse 1.4s ease-in-out infinite; }
+.bangumi-cover-skel { width: 100%; aspect-ratio: 3 / 4; }
 .bangumi-line-skel {
   height: 0.85rem;
   margin-top: 0.55rem;
   width: 85%;
-}
-
-.bangumi-line-skel.short {
-  width: 48%;
-  height: 0.72rem;
-  margin-top: 0.35rem;
-}
-
-@keyframes bangumi-pulse {
-  0%, 100% { opacity: 0.45; }
-  50% { opacity: 0.9; }
+  &.short { width: 48%; height: 0.72rem; margin-top: 0.35rem; }
 }
 
 @media (max-width: 720px) {
-  .bangumi-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 1rem 0.75rem;
-  }
+  .bangumi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem 0.75rem; }
 }
 
 @media (max-width: 520px) {
-  .bangumi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1rem 0.75rem;
-  }
-
-  .bangumi-row-divider {
-    display: none;
-  }
-
-  .bangumi-row {
-    justify-content: space-between;
-  }
+  .bangumi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem 0.75rem; }
+  .bangumi-row-divider { display: none; }
+  .bangumi-row { justify-content: space-between; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bangumi-cover img,
-  .bangumi-cover-skel,
-  .bangumi-line-skel {
-    animation: none;
-    transition: none;
-  }
+  .bangumi-cover img, .bangumi-cover-skel, .bangumi-line-skel { animation: none; transition: none; }
 }
