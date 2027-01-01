@@ -5,350 +5,253 @@
   const modules = new Map();
   const loadedScripts = new Map();
   const cacheClearers = [];
-  let searchCtrl = null;
-  let searchLoading = null;
-  let musicLoading = null;
-  let pageAbort = null;
-  let pageCleanups = [];
+  let searchCtrl = null, searchLoading = null, musicLoading = null;
+  let pageAbort = null, pageCleanups = [];
 
-  function addCleanup(fn) {
-    if (typeof fn === 'function') pageCleanups.push(fn);
-  }
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = String(text);
+    return n;
+  };
+
+  const addCleanup = (fn) => { if (typeof fn === 'function') pageCleanups.push(fn); };
 
   function unmountPage() {
-    if (pageAbort) {
-      pageAbort.abort();
-      pageAbort = null;
-    }
-    while (pageCleanups.length) {
-      const fn = pageCleanups.pop();
-      try { fn(); } catch (_) {}
-    }
+    if (pageAbort) { pageAbort.abort(); pageAbort = null; }
+    while (pageCleanups.length) { try { pageCleanups.pop()(); } catch (_) {} }
   }
 
   function getConfig() {
-    const body = document.body;
-    const widthStr = body.dataset.contentWidth || '35rem';
-    const widthVal = Math.min(Math.max(parseFloat(widthStr) || 35, 25), 50);
+    const d = document.body.dataset;
     return {
-      contentWidth: widthVal,
-      centeredLayout: body.dataset.centered !== 'false',
-      tocEnabled: body.dataset.toc !== 'false',
-      copyCode: body.dataset.copyCode !== 'disabled',
-      imageViewer: body.dataset.imageViewer !== 'false',
-      searchEnabled: body.dataset.search !== 'false',
-      hmrEnabled: body.dataset.hmr === 'true'
+      contentWidth: Math.min(Math.max(parseFloat(d.contentWidth || '35rem') || 35, 25), 50),
+      centeredLayout: d.centered !== 'false',
+      tocEnabled: d.toc !== 'false',
+      copyCode: d.copyCode !== 'disabled',
+      imageViewer: d.imageViewer !== 'false',
+      searchEnabled: d.search !== 'false',
+      hmrEnabled: d.hmr === 'true'
     };
   }
 
+  function onScrollRaf(fn, signal) {
+    let ticking = false;
+    fn();
+    window.addEventListener('scroll', () => {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(() => { ticking = false; fn(); });
+    }, { passive: true, signal });
+  }
+
+  function awaitElement(node, timeoutMs, onDone) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => { if (!done) { done = true; onDone?.(); resolve(); } };
+      node.addEventListener('load', finish, { once: true });
+      node.addEventListener('error', finish, { once: true });
+      setTimeout(finish, timeoutMs);
+    });
+  }
+
   function loadScript(src, modName) {
-    if (!src) return Promise.resolve();
-    if (modName && modules.has(modName)) return Promise.resolve();
+    if (!src || (modName && modules.has(modName))) return Promise.resolve();
     const key = modName || src;
     if (loadedScripts.has(key)) return loadedScripts.get(key);
-    if (document.querySelector('script[src="' + src.replace(/"/g, '\\"') + '"]')) {
-      return Promise.resolve();
-    }
-    const p = new Promise(function (resolve) {
-      const s = document.createElement('script');
-      s.src = src;
-      if (modName) s.dataset.chiriMod = modName;
-      let done = false;
-      const finish = function () {
-        if (done) return;
-        done = true;
-        resolve();
-      };
-      s.addEventListener('load', finish, { once: true });
-      s.addEventListener('error', finish, { once: true });
-      setTimeout(finish, 3000);
-      document.head.appendChild(s);
-    });
+    if (document.querySelector('script[src="' + src.replace(/"/g, '\\"') + '"]')) return Promise.resolve();
+    const s = document.createElement('script');
+    s.src = src;
+    if (modName) s.dataset.chiriMod = modName;
+    const p = awaitElement(s, 3000);
+    document.head.appendChild(s);
     loadedScripts.set(key, p);
     return p;
   }
 
-  /* 1. Theme Toggle binding */
+  function loadStylePersist(href, persistKey) {
+    if (!href) return Promise.resolve();
+    if (persistKey && document.head.querySelector(`link[data-chiri-persist="${persistKey}"]`)) return Promise.resolve();
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = href;
+    if (persistKey) link.setAttribute('data-chiri-persist', persistKey);
+    const p = awaitElement(link, 2500);
+    document.head.appendChild(link);
+    return p;
+  }
+
+  /* Core UI Initializers */
   function initThemeToggle(signal) {
     const btn = document.getElementById('theme-toggle');
     if (!btn || !window.ThemeManager || btn.dataset.bound) return;
     btn.dataset.bound = '1';
-    btn.addEventListener('click', function (e) {
-      e.preventDefault();
-      e.stopPropagation();
-      window.ThemeManager.toggle();
-    }, { signal: signal });
+    btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); window.ThemeManager.toggle(); }, { signal });
   }
 
-  /* 2. Gradient Mask on scroll */
+  function initBackButton(cfg, signal) {
+    const btn = document.querySelector('.back-button');
+    if (!btn) return;
+    const hasTocRail = !btn.closest('.bangumi-page') && cfg.tocEnabled;
+    const adjust = () => {
+      if (!cfg.centeredLayout) { btn.classList.remove('fixed-position'); btn.style.left = ''; return; }
+      const margin = (window.innerWidth - cfg.contentWidth * 16) / 2;
+      const base = 176;
+      if (margin >= base + (hasTocRail ? 52 : 12)) {
+        btn.classList.add('fixed-position');
+        btn.style.left = (hasTocRail ? margin - base - 40 : margin - base) + 'px';
+      } else {
+        btn.classList.remove('fixed-position');
+        btn.style.left = '';
+      }
+    };
+    adjust();
+    window.addEventListener('resize', adjust, { passive: true, signal });
+  }
+
   function initGradientMask(signal) {
     const mask = document.querySelector('.gradient-mask');
-    if (!mask) return;
-    let ticking = false;
-    function update() {
-      mask.style.opacity = window.scrollY >= 64 ? '1' : '0';
-      ticking = false;
-    }
-    update();
-    window.addEventListener('scroll', function () {
-      if (!ticking) {
-        ticking = true;
-        requestAnimationFrame(update);
-      }
-    }, { passive: true, signal: signal });
+    if (mask) onScrollRaf(() => { mask.style.opacity = window.scrollY >= 64 ? '1' : '0'; }, signal);
   }
 
-  /* 3. Floating Back-to-Top button */
   function initBackToTop(signal) {
     const btn = document.getElementById('back-to-top');
     if (!btn || btn.dataset.bound) return;
     btn.dataset.bound = '1';
-    addCleanup(function () { delete btn.dataset.bound; });
-
-    const threshold = 240;
+    addCleanup(() => { delete btn.dataset.bound; });
     let visible = false;
-    let ticking = false;
-
-    function update() {
-      const next = window.scrollY >= threshold;
-      if (next !== visible) {
-        visible = next;
-        btn.classList.toggle('visible', visible);
-        btn.setAttribute('aria-hidden', visible ? 'false' : 'true');
-        btn.tabIndex = visible ? 0 : -1;
-      }
-      ticking = false;
-    }
-
-    update();
-    window.addEventListener('scroll', function () {
-      if (!ticking) {
-        ticking = true;
-        requestAnimationFrame(update);
-      }
-    }, { passive: true, signal: signal });
-
-    btn.addEventListener('click', function (e) {
+    onScrollRaf(() => {
+      const next = window.scrollY >= 240;
+      if (next === visible) return;
+      visible = next;
+      btn.classList.toggle('visible', visible);
+      btn.setAttribute('aria-hidden', visible ? 'false' : 'true');
+      btn.tabIndex = visible ? 0 : -1;
+    }, signal);
+    btn.addEventListener('click', (e) => {
       e.preventDefault();
-      const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      window.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
       if (e.detail) btn.blur();
-    }, { signal: signal });
+    }, { signal });
   }
 
-  /* 4. KaTeX hydration (only runs when katex.min.js is loaded on math posts) */
   function initKaTeX() {
-    const eqs = document.querySelectorAll('x-equation');
-    if (!eqs.length || typeof window.katex === 'undefined') return;
-    eqs.forEach(function (el) {
-      if (el.dataset.katexDone) return;
-      el.dataset.katexDone = '1';
-      const displayMode = el.getAttribute('type') === 'display';
-      const tex = (el.textContent || '').trim();
+    if (typeof window.katex === 'undefined') return;
+    document.querySelectorAll('x-equation').forEach((node) => {
+      if (node.dataset.katexDone) return;
+      node.dataset.katexDone = '1';
       try {
-        window.katex.render(tex, el, { displayMode: displayMode, throwOnError: false, strict: false });
+        window.katex.render((node.textContent || '').trim(), node, {
+          displayMode: node.getAttribute('type') === 'display',
+          throwOnError: false,
+          strict: false
+        });
       } catch (_) {}
     });
   }
 
-  /* 5. Lazy Search Trigger (0 KB search bundle until first click or Ctrl+K / '/') */
+  /* Lazy Search & Music Loaders (0 B initial load) */
   function openSearchLazy(toggle) {
     if (document.body.dataset.search === 'false') return;
-    if (window.ChiriMusic && window.ChiriMusic.closePanel) window.ChiriMusic.closePanel();
-    if (searchCtrl) {
-      if (toggle && searchCtrl.isOpen()) searchCtrl.close();
-      else searchCtrl.open();
-      return;
-    }
-    const src = document.body.dataset.jsSearch;
-    if (!src) return;
-    if (!searchLoading) {
-      searchLoading = loadScript(src, 'search').finally(function () {
-        searchLoading = null;
-      });
-    }
-    searchLoading.then(function () {
-      if (searchCtrl) searchCtrl.open();
-    });
-  }
-
-  function loadStylePersist(href, persistKey) {
-    if (!href) return Promise.resolve();
-    if (persistKey && document.head.querySelector('link[data-chiri-persist="' + persistKey + '"]')) {
-      return Promise.resolve();
-    }
-    return new Promise(function (resolve) {
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = href;
-      if (persistKey) link.setAttribute('data-chiri-persist', persistKey);
-      let done = false;
-      const finish = function () {
-        if (done) return;
-        done = true;
-        resolve();
-      };
-      link.addEventListener('load', finish, { once: true });
-      link.addEventListener('error', finish, { once: true });
-      setTimeout(finish, 2500);
-      document.head.appendChild(link);
-    });
+    window.ChiriMusic?.closePanel?.();
+    if (searchCtrl) { toggle && searchCtrl.isOpen() ? searchCtrl.close() : searchCtrl.open(); return; }
+    const { cssSearch, jsSearch } = document.body.dataset;
+    if (!jsSearch) return;
+    searchLoading ||= Promise.all([loadStylePersist(cssSearch, 'search'), loadScript(jsSearch, 'search')])
+      .finally(() => { searchLoading = null; });
+    searchLoading.then(() => { searchCtrl?.open(); });
   }
 
   function loadMusicPartial(partialSrc) {
-    if (document.getElementById('music-panel')) return Promise.resolve();
-    if (!partialSrc) return Promise.resolve();
+    if (document.getElementById('music-panel') || !partialSrc) return Promise.resolve();
     return fetch(partialSrc, { credentials: 'same-origin', headers: { Accept: 'text/html' } })
-      .then(function (r) { return r.ok ? r.text() : ''; })
-      .then(function (html) {
+      .then((r) => r.ok ? r.text() : '')
+      .then((html) => {
         if (!html || document.getElementById('music-panel')) return;
         const doc = new DOMParser().parseFromString(html, 'text/html');
-        ['music-panel', 'music-fab', 'floating-lyrics'].forEach(function (id) {
-          const el = doc.getElementById(id);
-          if (el && !document.getElementById(id)) {
-            document.body.appendChild(document.importNode(el, true));
-          }
+        ['music-panel', 'music-fab', 'floating-lyrics'].forEach((id) => {
+          const node = doc.getElementById(id);
+          if (node && !document.getElementById(id)) document.body.appendChild(document.importNode(node, true));
         });
       })
-      .catch(function () {});
+      .catch(() => {});
   }
 
-  /* 5b. Lazy Music Player Trigger (0 KB playlist/CSS/JS until first click or Alt+M) */
   function toggleMusicLazy() {
     if (document.body.dataset.music !== 'true') return;
-    if (window.ChiriMusic && window.ChiriMusic.__initialized) {
-      window.ChiriMusic.togglePanel();
-      return;
-    }
-    const cssSrc = document.body.dataset.cssMusic;
-    const jsSrc = document.body.dataset.jsMusic;
-    const partialSrc = document.body.dataset.partialMusic;
-    if (!jsSrc || !partialSrc) return;
-    if (!musicLoading) {
-      musicLoading = Promise.all([
-        loadStylePersist(cssSrc, 'music'),
-        loadMusicPartial(partialSrc)
-      ]).then(function () {
-        return loadScript(jsSrc, 'music');
-      }).finally(function () {
-        musicLoading = null;
-      });
-    }
-    musicLoading.then(function () {
-      if (window.ChiriMusic && window.ChiriMusic.__initialized) {
-        window.ChiriMusic.openPanel();
-      }
-    });
+    if (window.ChiriMusic?.__initialized) { window.ChiriMusic.togglePanel(); return; }
+    const { cssMusic, jsMusic, partialMusic } = document.body.dataset;
+    if (!jsMusic || !partialMusic) return;
+    musicLoading ||= Promise.all([loadStylePersist(cssMusic, 'music'), loadMusicPartial(partialMusic)])
+      .then(() => loadScript(jsMusic, 'music'))
+      .finally(() => { musicLoading = null; });
+    musicLoading.then(() => { if (window.ChiriMusic?.__initialized) window.ChiriMusic.openPanel(); });
   }
 
-  function initMusicTrigger(signal) {
-    if (document.body.dataset.music !== 'true') return;
-    const btn = document.getElementById('music-toggle');
-    if (btn) {
-      btn.addEventListener('click', function (e) {
-        e.preventDefault();
-        e.stopPropagation();
-        toggleMusicLazy();
-      }, { signal: signal });
+  function initHeaderTriggers(cfg, signal) {
+    if (document.body.dataset.music === 'true') {
+      document.getElementById('music-toggle')?.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation(); toggleMusicLazy();
+      }, { signal });
+      if (window.ChiriMusic?.__initialized) window.ChiriMusic.syncPage();
     }
-    if (window.ChiriMusic && window.ChiriMusic.__initialized) {
-      window.ChiriMusic.syncPage();
+    if (cfg.searchEnabled) {
+      document.getElementById('search-toggle')?.addEventListener('click', (e) => {
+        e.preventDefault(); openSearchLazy(false);
+      }, { signal });
     }
   }
 
-  function initSearchTrigger(cfg, signal) {
-    if (!cfg.searchEnabled) return;
-    const btn = document.getElementById('search-toggle');
-    if (!btn) return;
-    btn.addEventListener('click', function (e) {
-      e.preventDefault();
-      openSearchLazy(false);
-    }, { signal: signal });
-  }
-
-  function initGlobalSearchShortcuts() {
-    document.addEventListener('keydown', function (e) {
+  function initGlobalShortcuts() {
+    document.addEventListener('keydown', (e) => {
       if (document.body.dataset.search === 'false') return;
-      const viewer = document.getElementById('image-viewer');
-      if (viewer && viewer.classList.contains('active')) return;
-
+      if (document.getElementById('image-viewer')?.classList.contains('active')) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K')) {
-        e.preventDefault();
-        openSearchLazy(true);
-        return;
+        e.preventDefault(); openSearchLazy(true); return;
       }
-
-      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'm' || e.key === 'M')) {
-        if (document.body.dataset.music === 'true') {
-          e.preventDefault();
-          toggleMusicLazy();
-          return;
-        }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'm' || e.key === 'M') && document.body.dataset.music === 'true') {
+        e.preventDefault(); toggleMusicLazy(); return;
       }
-
       if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) {
-          return;
-        }
-        if (!searchCtrl || !searchCtrl.isOpen()) {
-          e.preventDefault();
-          openSearchLazy(false);
-        }
+        const tag = e.target?.tagName?.toUpperCase() || '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+        if (!searchCtrl?.isOpen()) { e.preventDefault(); openSearchLazy(false); }
       }
     });
   }
 
-  /* 6. Hover Prefetch + Soft View-Transition Navigation + On-demand Module Sync */
+  /* Hover Prefetch + Soft View-Transition Navigation + On-demand Module Sync */
   const prefetchCache = new Map();
   const inflightPrefetch = new Map();
-  const PREFETCH_MAX = 24;
-  const PREFETCH_TTL_MS = 60 * 1000;
-  let navToken = 0;
-  let currentNavKey = location.pathname + location.search;
+  const PREFETCH_MAX = 24, PREFETCH_TTL_MS = 60000;
+  let navToken = 0, currentNavKey = location.pathname + location.search;
 
-  function isNonPagePath(pathname) {
-    if (/^\/(?:en\/)?(?:rss\.xml|atom\.xml|api\/|partials\/)/.test(pathname)) return true;
-    if (pathname === '/sitemap.xml' || pathname === '/robots.txt' || pathname === '/__hmr') return true;
-    if (/\.(?:css|js|json|xml|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|pdf|zip|txt)$/i.test(pathname)) return true;
-    return false;
-  }
+  const isNonPagePath = (p) =>
+    /^\/(?:en\/)?(?:rss\.xml|atom\.xml|api\/|partials\/)/.test(p) ||
+    p === '/sitemap.xml' || p === '/robots.txt' || p === '/__hmr' ||
+    /\.(?:css|js|json|xml|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|pdf|zip|txt)$/i.test(p);
 
   function isInternalNavLink(a) {
-    if (!a || !a.getAttribute('href')) return false;
-    if (a.hasAttribute('download')) return false;
-    if (a.target && a.target !== '_self') return false;
-    if (a.dataset.noSpa === 'true') return false;
-    let url;
-    try { url = new URL(a.href, location.href); } catch (_) { return false; }
-    if (url.origin !== location.origin) return false;
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
-    if (isNonPagePath(url.pathname)) return false;
-    if (url.pathname === location.pathname && url.search === location.search && url.hash) return false;
-    return true;
+    if (!a?.getAttribute('href') || a.hasAttribute('download') || (a.target && a.target !== '_self') || a.dataset.noSpa === 'true') return false;
+    let u;
+    try { u = new URL(a.href, location.href); } catch (_) { return false; }
+    if (u.origin !== location.origin || (u.protocol !== 'http:' && u.protocol !== 'https:') || isNonPagePath(u.pathname)) return false;
+    return !(u.pathname === location.pathname && u.search === location.search && u.hash);
   }
 
-  function cacheKey(urlStr) {
-    const u = new URL(urlStr, location.href);
-    return u.pathname + u.search;
-  }
+  const cacheKey = (urlStr) => { const u = new URL(urlStr, location.href); return u.pathname + u.search; };
 
   function readPrefetch(key) {
     const entry = prefetchCache.get(key);
     if (!entry) return null;
-    if (Date.now() - entry.ts > PREFETCH_TTL_MS) {
-      prefetchCache.delete(key);
-      return null;
-    }
+    if (Date.now() - entry.ts > PREFETCH_TTL_MS) { prefetchCache.delete(key); return null; }
     return entry;
   }
 
-  function writePrefetch(key, html, finalUrl) {
-    if (prefetchCache.size >= PREFETCH_MAX) {
-      const oldest = prefetchCache.keys().next().value;
-      if (oldest !== undefined) prefetchCache.delete(oldest);
-    }
-    prefetchCache.set(key, { html: html, url: finalUrl, ts: Date.now() });
+  function writePrefetch(key, html, url) {
+    if (prefetchCache.size >= PREFETCH_MAX) prefetchCache.delete(prefetchCache.keys().next().value);
+    prefetchCache.set(key, { html, url, ts: Date.now() });
   }
 
   function fetchPageHtml(urlStr, bypassCache) {
@@ -358,207 +261,122 @@
       if (cached) return Promise.resolve(cached);
       if (inflightPrefetch.has(key)) return inflightPrefetch.get(key);
     }
-
-    const req = fetch(urlStr, {
-      credentials: 'same-origin',
-      cache: bypassCache ? 'no-store' : 'default',
-      headers: { Accept: 'text/html' }
-    }).then(function (res) {
-      const ct = res.headers.get('content-type') || '';
-      if (!ct.includes('text/html')) return null;
-      if (!res.ok && res.status !== 404) return null;
-      return res.text().then(function (html) {
-        const result = { html: html, url: res.url || urlStr, ts: Date.now() };
-        if (res.ok) writePrefetch(cacheKey(result.url), html, result.url);
-        return result;
-      });
-    }).catch(function () {
-      return null;
-    }).finally(function () {
-      if (inflightPrefetch.get(key) === req) inflightPrefetch.delete(key);
-    });
-
+    const req = fetch(urlStr, { credentials: 'same-origin', cache: bypassCache ? 'no-store' : 'default', headers: { Accept: 'text/html' } })
+      .then((res) => {
+        if (!(res.headers.get('content-type') || '').includes('text/html') || (!res.ok && res.status !== 404)) return null;
+        return res.text().then((html) => {
+          const result = { html, url: res.url || urlStr, ts: Date.now() };
+          if (res.ok) writePrefetch(cacheKey(result.url), html, result.url);
+          return result;
+        });
+      })
+      .catch(() => null)
+      .finally(() => { if (inflightPrefetch.get(key) === req) inflightPrefetch.delete(key); });
     if (!bypassCache) inflightPrefetch.set(key, req);
     return req;
   }
 
   function syncAssets(newDoc) {
-    const waits = [];
-    const nextStylePaths = new Set();
-    const byPath = new Map();
-
-    document.head.querySelectorAll('link[rel="stylesheet"]').forEach(function (link) {
-      try {
-        byPath.set(new URL(link.getAttribute('href'), location.origin).pathname, link);
-      } catch (_) {}
+    const waits = [], nextStylePaths = new Set(), byPath = new Map();
+    document.head.querySelectorAll('link[rel="stylesheet"]').forEach((link) => {
+      try { byPath.set(new URL(link.getAttribute('href'), location.origin).pathname, link); } catch (_) {}
     });
-
-    newDoc.head.querySelectorAll('link[rel="stylesheet"]').forEach(function (nextLink) {
+    newDoc.head.querySelectorAll('link[rel="stylesheet"]').forEach((nextLink) => {
       const rawHref = nextLink.getAttribute('href');
       if (!rawHref) return;
-      let nextUrl;
-      try { nextUrl = new URL(rawHref, location.origin); } catch (_) { return; }
-      nextStylePaths.add(nextUrl.pathname);
-      const cur = byPath.get(nextUrl.pathname);
+      let path;
+      try { path = new URL(rawHref, location.origin).pathname; } catch (_) { return; }
+      nextStylePaths.add(path);
+      const cur = byPath.get(path);
       if (cur && (cur.getAttribute('href') || '') === rawHref) return;
-
       const fresh = document.createElement('link');
       fresh.rel = 'stylesheet';
       fresh.href = rawHref;
-      waits.push(new Promise(function (resolve) {
-        let done = false;
-        const finish = function () {
-          if (done) return;
-          done = true;
-          if (cur) cur.remove();
-          resolve();
-        };
-        fresh.addEventListener('load', finish, { once: true });
-        fresh.addEventListener('error', finish, { once: true });
-        setTimeout(finish, 1500);
-      }));
-      if (cur) cur.after(fresh);
-      else document.head.appendChild(fresh);
+      waits.push(awaitElement(fresh, 1500, () => { cur?.remove(); }));
+      cur ? cur.after(fresh) : document.head.appendChild(fresh);
     });
-
-    /* Load any required on-demand Chiri JS modules for the target page */
-    newDoc.querySelectorAll('script[data-chiri-mod]').forEach(function (sc) {
-      const mod = sc.getAttribute('data-chiri-mod');
-      const src = sc.getAttribute('src');
-      if (mod && src && !modules.has(mod)) {
-        waits.push(loadScript(src, mod));
-      }
+    newDoc.querySelectorAll('script[data-chiri-mod]').forEach((sc) => {
+      const mod = sc.getAttribute('data-chiri-mod'), src = sc.getAttribute('src');
+      if (mod && src && !modules.has(mod)) waits.push(loadScript(src, mod));
     });
-
-    /* On-demand KaTeX script loading */
     const katexScript = newDoc.querySelector('script[src*="/vendor/katex/katex.min.js"]');
-    if (katexScript && typeof window.katex === 'undefined') {
-      waits.push(loadScript(katexScript.getAttribute('src'), null));
-    }
+    if (katexScript && typeof window.katex === 'undefined') waits.push(loadScript(katexScript.getAttribute('src'), null));
 
-    const done = waits.length ? Promise.all(waits) : Promise.resolve();
-    return done.then(function () {
-      return function pruneUnusedStyles() {
-        document.head.querySelectorAll('link[rel="stylesheet"]').forEach(function (link) {
-          if (link.hasAttribute('data-chiri-persist')) return;
-          try {
-            if (!nextStylePaths.has(new URL(link.getAttribute('href'), location.origin).pathname)) {
-              link.remove();
-            }
-          } catch (_) {}
-        });
-      };
+    return (waits.length ? Promise.all(waits) : Promise.resolve()).then(() => () => {
+      document.head.querySelectorAll('link[rel="stylesheet"]').forEach((link) => {
+        if (link.hasAttribute('data-chiri-persist')) return;
+        try { if (!nextStylePaths.has(new URL(link.getAttribute('href'), location.origin).pathname)) link.remove(); } catch (_) {}
+      });
     });
   }
 
   function applyBodyMeta(newBody) {
-    Array.from(document.body.attributes).forEach(function (attr) {
-      if (attr.name.startsWith('data-')) document.body.removeAttribute(attr.name);
-    });
-    Array.from(newBody.attributes).forEach(function (attr) {
-      if (attr.name.startsWith('data-') || attr.name === 'style') {
-        document.body.setAttribute(attr.name, attr.value);
-      }
-    });
+    Array.from(document.body.attributes).forEach((a) => { if (a.name.startsWith('data-')) document.body.removeAttribute(a.name); });
+    Array.from(newBody.attributes).forEach((a) => { if (a.name.startsWith('data-') || a.name === 'style') document.body.setAttribute(a.name, a.value); });
   }
 
-  function navigateTo(urlStr, opts) {
-    const options = opts || {};
-    const token = ++navToken;
+  function scrollToHash(hash, behavior) {
+    if (!hash || hash.length <= 1) return false;
+    const target = document.getElementById(decodeURIComponent(hash.slice(1)));
+    if (!target) return false;
+    window.scrollTo({ top: Math.max(0, target.getBoundingClientRect().top + window.scrollY - 96), behavior });
+    return true;
+  }
 
-    if (options.push) {
+  function navigateTo(urlStr, opts = {}) {
+    const token = ++navToken;
+    if (opts.push) {
       try {
-        const curState = (history.state && typeof history.state === 'object') ? history.state : {};
-        history.replaceState(Object.assign({}, curState, { scrollY: window.scrollY }), '', location.href);
+        const cur = (history.state && typeof history.state === 'object') ? history.state : {};
+        history.replaceState(Object.assign({}, cur, { scrollY: window.scrollY }), '', location.href);
       } catch (_) {}
     }
 
-    return fetchPageHtml(urlStr, Boolean(options.bypassCache)).then(function (fetched) {
+    return fetchPageHtml(urlStr, Boolean(opts.bypassCache)).then((fetched) => {
       if (token !== navToken) return;
-      if (!fetched || !fetched.html) {
-        if (!options.preserveScroll) location.href = urlStr;
-        return;
-      }
-
+      if (!fetched?.html) { if (!opts.preserveScroll) location.href = urlStr; return; }
       const newDoc = new DOMParser().parseFromString(fetched.html, 'text/html');
       const newWrapper = newDoc.querySelector('.layout-wrapper');
-      const curWrapper = document.querySelector('.layout-wrapper');
-      if (!newWrapper || !curWrapper) {
-        if (!options.preserveScroll) location.href = urlStr;
-        return;
-      }
+      if (!newWrapper || !document.querySelector('.layout-wrapper')) { if (!opts.preserveScroll) location.href = urlStr; return; }
 
-      return syncAssets(newDoc).then(function (pruneUnusedStyles) {
+      return syncAssets(newDoc).then((pruneUnusedStyles) => {
         if (token !== navToken) return;
-
         const savedScrollY = window.scrollY;
         const targetUrl = new URL(fetched.url || urlStr, location.href);
         const origUrl = new URL(urlStr, location.href);
         const hash = origUrl.hash || targetUrl.hash || '';
         const finalHref = targetUrl.pathname + targetUrl.search + hash;
 
-        function commitSwap() {
-          if (searchCtrl && searchCtrl.isOpen()) searchCtrl.close(false);
+        const commitSwap = () => {
+          if (searchCtrl?.isOpen()) searchCtrl.close();
           unmountPage();
-          if (typeof pruneUnusedStyles === 'function') pruneUnusedStyles();
-
+          pruneUnusedStyles?.();
           document.title = newDoc.title;
-          if (newDoc.documentElement.lang) {
-            document.documentElement.lang = newDoc.documentElement.lang;
-          }
+          if (newDoc.documentElement.lang) document.documentElement.lang = newDoc.documentElement.lang;
           applyBodyMeta(newDoc.body);
+          document.querySelector('.layout-wrapper')?.replaceWith(document.importNode(newWrapper, true));
 
-          const liveWrapper = document.querySelector('.layout-wrapper');
-          if (liveWrapper) liveWrapper.replaceWith(document.importNode(newWrapper, true));
-
-          const newBtt = newDoc.getElementById('back-to-top');
-          const curBtt = document.getElementById('back-to-top');
+          const newBtt = newDoc.getElementById('back-to-top'), curBtt = document.getElementById('back-to-top');
           if (newBtt && curBtt) {
             curBtt.setAttribute('aria-label', newBtt.getAttribute('aria-label') || '');
             curBtt.setAttribute('title', newBtt.getAttribute('title') || '');
           }
-
-          if (options.push) {
-            history.pushState({ scrollY: 0 }, '', finalHref);
-          } else if (options.replace) {
-            history.replaceState({ scrollY: savedScrollY }, '', finalHref);
-          }
+          if (opts.push) history.pushState({ scrollY: 0 }, '', finalHref);
+          else if (opts.replace) history.replaceState({ scrollY: savedScrollY }, '', finalHref);
           currentNavKey = targetUrl.pathname + targetUrl.search;
 
           if (typeof window.gtag === 'function') {
-            try {
-              window.gtag('event', 'page_view', {
-                page_path: finalHref,
-                page_title: document.title
-              });
-            } catch (_) {}
+            try { window.gtag('event', 'page_view', { page_path: finalHref, page_title: document.title }); } catch (_) {}
           }
-
           mountPage();
+          if (opts.preserveScroll) window.scrollTo({ top: savedScrollY, behavior: 'instant' });
+          else if (typeof opts.scrollY === 'number') window.scrollTo({ top: opts.scrollY, behavior: 'instant' });
+          else if (!scrollToHash(hash, 'instant')) window.scrollTo({ top: 0, behavior: 'instant' });
+        };
 
-          if (options.preserveScroll) {
-            window.scrollTo({ top: savedScrollY, behavior: 'instant' });
-          } else if (typeof options.scrollY === 'number') {
-            window.scrollTo({ top: options.scrollY, behavior: 'instant' });
-          } else if (hash && hash.length > 1) {
-            const el = document.getElementById(decodeURIComponent(hash.slice(1)));
-            if (el) {
-              const top = el.getBoundingClientRect().top + window.scrollY - 96;
-              window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
-            } else {
-              window.scrollTo({ top: 0, behavior: 'instant' });
-            }
-          } else {
-            window.scrollTo({ top: 0, behavior: 'instant' });
-          }
-        }
-
-        const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (!options.skipTransition && !prefersReduced && typeof document.startViewTransition === 'function') {
-          try {
-            document.startViewTransition(commitSwap);
-            return;
-          } catch (_) {}
+        const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        if (!opts.skipTransition && !reduced && typeof document.startViewTransition === 'function') {
+          try { document.startViewTransition(commitSwap); return; } catch (_) {}
         }
         commitSwap();
       });
@@ -567,60 +385,33 @@
 
   function initPrefetchAndSoftNav() {
     let hoverTimer = 0;
-
-    function maybePrefetch(a) {
-      if (!isInternalNavLink(a)) return;
-      if (navigator.connection && navigator.connection.saveData) return;
+    const maybePrefetch = (a) => {
+      if (!isInternalNavLink(a) || navigator.connection?.saveData) return;
       const target = new URL(a.href, location.href);
-      if (target.pathname === location.pathname && target.search === location.search) return;
-      fetchPageHtml(target.href, false);
-    }
+      if (target.pathname !== location.pathname || target.search !== location.search) fetchPageHtml(target.href, false);
+    };
 
-    document.addEventListener('pointerenter', function (e) {
+    document.addEventListener('pointerenter', (e) => {
       if (e.pointerType === 'touch') return;
-      const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-      if (!a || !isInternalNavLink(a)) return;
+      const a = e.target?.closest?.('a[href]');
+      if (!isInternalNavLink(a)) return;
       clearTimeout(hoverTimer);
-      hoverTimer = setTimeout(function () { maybePrefetch(a); }, 45);
+      hoverTimer = setTimeout(() => maybePrefetch(a), 45);
     }, true);
-
-    document.addEventListener('pointerleave', function (e) {
-      const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-      if (a) clearTimeout(hoverTimer);
-    }, true);
-
-    document.addEventListener('focusin', function (e) {
-      const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-      if (a) maybePrefetch(a);
-    });
-
-    document.addEventListener('touchstart', function (e) {
-      const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-      if (a) maybePrefetch(a);
-    }, { passive: true });
-
-    document.addEventListener('click', function (e) {
+    document.addEventListener('pointerleave', (e) => { if (e.target?.closest?.('a[href]')) clearTimeout(hoverTimer); }, true);
+    document.addEventListener('focusin', (e) => { const a = e.target?.closest?.('a[href]'); if (a) maybePrefetch(a); });
+    document.addEventListener('touchstart', (e) => { const a = e.target?.closest?.('a[href]'); if (a) maybePrefetch(a); }, { passive: true });
+    document.addEventListener('click', (e) => {
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+      const a = e.target?.closest?.('a[href]');
       if (!isInternalNavLink(a)) return;
       e.preventDefault();
       navigateTo(a.href, { push: true });
     });
-
-    window.addEventListener('popstate', function (e) {
+    window.addEventListener('popstate', (e) => {
       const nextKey = location.pathname + location.search;
-      if (nextKey === currentNavKey) {
-        if (location.hash && location.hash.length > 1) {
-          const el = document.getElementById(decodeURIComponent(location.hash.slice(1)));
-          if (el) {
-            const top = el.getBoundingClientRect().top + window.scrollY - 96;
-            window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
-          }
-        }
-        return;
-      }
-      const scrollY = (e.state && typeof e.state.scrollY === 'number') ? e.state.scrollY : 0;
-      navigateTo(location.href, { push: false, scrollY: scrollY });
+      if (nextKey === currentNavKey) { scrollToHash(location.hash, 'smooth'); return; }
+      navigateTo(location.href, { push: false, scrollY: typeof e.state?.scrollY === 'number' ? e.state.scrollY : 0 });
     });
   }
 
@@ -630,47 +421,29 @@
     const signal = pageAbort.signal;
     const cfg = getConfig();
     initThemeToggle(signal);
-    initMusicTrigger(signal);
-    initSearchTrigger(cfg, signal);
+    initBackButton(cfg, signal);
+    initHeaderTriggers(cfg, signal);
     initGradientMask(signal);
     initBackToTop(signal);
     initKaTeX();
-
-    const ctx = {
-      cfg: cfg,
-      signal: signal,
-      addCleanup: addCleanup,
-      navigateTo: navigateTo
-    };
-    modules.forEach(function (fn) {
-      try { fn(ctx); } catch (_) {}
-    });
+    const ctx = { cfg, signal, addCleanup, navigateTo };
+    modules.forEach((fn) => { try { fn(ctx); } catch (_) {} });
   }
 
-  /* Public internal runtime API for on-demand modules */
   window.Chiri = {
-    register: function (name, fn) {
-      if (name && typeof fn === 'function') modules.set(name, fn);
-    },
-    addCleanup: addCleanup,
-    navigateTo: navigateTo,
-    clearCaches: function () {
-      prefetchCache.clear();
-      cacheClearers.forEach(function (fn) {
-        try { fn(); } catch (_) {}
-      });
-    },
-    onClearCache: function (fn) {
-      if (typeof fn === 'function') cacheClearers.push(fn);
-    },
-    setSearchController: function (ctrl) {
-      searchCtrl = ctrl;
-    }
+    el,
+    register: (name, fn) => { if (name && typeof fn === 'function') modules.set(name, fn); },
+    loadStylePersist,
+    addCleanup,
+    navigateTo,
+    clearCaches: () => { prefetchCache.clear(); cacheClearers.forEach((fn) => { try { fn(); } catch (_) {} }); },
+    onClearCache: (fn) => { if (typeof fn === 'function') cacheClearers.push(fn); },
+    setSearchController: (ctrl) => { searchCtrl = ctrl; }
   };
 
-  document.addEventListener('DOMContentLoaded', function () {
+  document.addEventListener('DOMContentLoaded', () => {
     mountPage();
-    initGlobalSearchShortcuts();
+    initGlobalShortcuts();
     initPrefetchAndSoftNav();
   });
 })();

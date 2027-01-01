@@ -1,14 +1,16 @@
-/* Chiri lazy-loaded instant search modal (<chiri-search>)
- * Loaded only on first search button click or Ctrl+K / '/' shortcut (0 B initial load) */
+/* Chiri lazy-loaded instant search modal (<chiri-search>, native <dialog>) */
 (function () {
   'use strict';
   if (!window.Chiri) return;
+  const el = window.Chiri.el || ((tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = String(text);
+    return n;
+  });
 
   const searchCache = { zh: null, en: null };
-  window.Chiri.onClearCache(function () {
-    searchCache.zh = null;
-    searchCache.en = null;
-  });
+  window.Chiri.onClearCache(() => { searchCache.zh = searchCache.en = null; });
 
   if ('customElements' in window && !customElements.get('chiri-search')) {
     customElements.define('chiri-search', class extends HTMLElement {
@@ -17,108 +19,72 @@
         this.dataset.init = '1';
 
         const self = this;
-        const backdrop = document.createElement('div');
-        backdrop.className = 'chiri-search-backdrop';
-        backdrop.setAttribute('aria-hidden', 'true');
+        const dialog = el('dialog', 'chiri-search-dialog');
+        dialog.style.display = 'none';
 
-        const dialog = document.createElement('div');
-        dialog.className = 'chiri-search-dialog';
-        dialog.setAttribute('role', 'dialog');
-        dialog.setAttribute('aria-modal', 'true');
-
-        const header = document.createElement('div');
-        header.className = 'chiri-search-header';
-
-        const iconWrap = document.createElement('span');
-        iconWrap.className = 'chiri-search-icon';
+        const header = el('div', 'chiri-search-header');
+        const iconWrap = el('span', 'chiri-search-icon');
         iconWrap.setAttribute('aria-hidden', 'true');
         iconWrap.innerHTML =
           '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">' +
           '<circle cx="7" cy="7" r="4.75" stroke="currentColor" stroke-width="1.35"></circle>' +
           '<path d="M10.75 10.75L14 14" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"></path></svg>';
 
-        const input = document.createElement('input');
-        input.type = 'search';
-        input.className = 'chiri-search-input';
-        input.autocomplete = 'off';
-        input.spellcheck = false;
+        const input = el('input', 'chiri-search-input');
+        input.type = 'search'; input.autocomplete = 'off'; input.spellcheck = false;
 
-        const escBtn = document.createElement('button');
+        const escBtn = el('button', 'chiri-search-esc', 'ESC');
         escBtn.type = 'button';
-        escBtn.className = 'chiri-search-esc';
-        escBtn.textContent = 'ESC';
+        header.append(iconWrap, input, escBtn);
 
-        header.appendChild(iconWrap);
-        header.appendChild(input);
-        header.appendChild(escBtn);
-
-        const list = document.createElement('ul');
-        list.className = 'chiri-search-results';
+        const list = el('ul', 'chiri-search-results');
         list.setAttribute('role', 'listbox');
 
-        const footer = document.createElement('div');
-        footer.className = 'chiri-search-footer';
-        const hints = document.createElement('div');
-        hints.className = 'chiri-search-hints';
-        const countEl = document.createElement('span');
-        footer.appendChild(hints);
-        footer.appendChild(countEl);
+        const footer = el('div', 'chiri-search-footer');
+        const hints = el('div', 'chiri-search-hints');
+        const countEl = el('span');
+        footer.append(hints, countEl);
+        dialog.append(header, list, footer);
+        this.appendChild(dialog);
 
-        dialog.appendChild(header);
-        dialog.appendChild(list);
-        dialog.appendChild(footer);
-        backdrop.appendChild(dialog);
-        this.appendChild(backdrop);
+        let items = [], activeIdx = 0;
 
-        let items = [];
-        let activeIdx = 0;
-        let isOpen = false;
-        let lastFocus = null;
-
-        function getLang() {
-          return (document.body.dataset.lang || 'zh') === 'en' ? 'en' : 'zh';
-        }
-
-        function getStrings() {
-          const isZh = getLang() === 'zh';
+        const getLang = () => (document.body.dataset.lang || 'zh') === 'en' ? 'en' : 'zh';
+        const getStrings = () => {
+          const zh = getLang() === 'zh';
           return {
-            dialog: isZh ? '站内搜索' : 'Search posts',
-            placeholder: isZh ? '搜索文章标题或摘要…' : 'Search posts by title or summary…',
-            loading: isZh ? '加载索引中…' : 'Loading index…',
-            empty: isZh ? '未找到匹配文章' : 'No matching posts found',
-            error: isZh ? '索引加载失败' : 'Failed to load search index',
-            hintNav: isZh ? '选择' : 'Navigate',
-            hintOpen: isZh ? '打开' : 'Open',
-            hintClose: isZh ? '关闭' : 'Close',
-            countFmt: function (n) { return isZh ? (n + ' 篇') : (n + (n === 1 ? ' post' : ' posts')); }
+            dialog: zh ? '站内搜索' : 'Search posts',
+            placeholder: zh ? '搜索文章标题或摘要…' : 'Search posts by title or summary…',
+            loading: zh ? '加载索引中…' : 'Loading index…',
+            empty: zh ? '未找到匹配文章' : 'No matching posts found',
+            error: zh ? '索引加载失败' : 'Failed to load search index',
+            hintNav: zh ? '选择' : 'Navigate', hintOpen: zh ? '打开' : 'Open', hintClose: zh ? '关闭' : 'Close',
+            countFmt: (n) => zh ? `${n} 篇` : `${n} ${n === 1 ? 'post' : 'posts'}`
           };
-        }
+        };
 
-        function syncLabels() {
+        const syncLabels = () => {
           const s = getStrings();
           dialog.setAttribute('aria-label', s.dialog);
           input.placeholder = s.placeholder;
           input.setAttribute('aria-label', s.placeholder);
           hints.innerHTML =
-            '<span><kbd>&uarr;&darr;</kbd>' + s.hintNav + '</span>' +
-            '<span><kbd>&crarr;</kbd>' + s.hintOpen + '</span>' +
-            '<span><kbd>ESC</kbd>' + s.hintClose + '</span>';
-        }
+            `<span><kbd>&uarr;&darr;</kbd>${s.hintNav}</span>` +
+            `<span><kbd>&crarr;</kbd>${s.hintOpen}</span>` +
+            `<span><kbd>ESC</kbd>${s.hintClose}</span>`;
+        };
 
         function appendHighlighted(parent, text, terms) {
           const raw = String(text || '');
           if (!terms.length || !raw) { parent.textContent = raw; return; }
-          const lower = raw.toLowerCase();
-          const ranges = [];
-          terms.forEach(function (term) {
-            let pos = 0;
-            while ((pos = lower.indexOf(term, pos)) !== -1) {
+          const lower = raw.toLowerCase(), ranges = [];
+          terms.forEach((term) => {
+            for (let pos = 0; (pos = lower.indexOf(term, pos)) !== -1; pos += term.length) {
               ranges.push([pos, pos + term.length]);
-              pos += term.length;
             }
           });
           if (!ranges.length) { parent.textContent = raw; return; }
-          ranges.sort(function (a, b) { return a[0] - b[0]; });
+          ranges.sort((a, b) => a[0] - b[0]);
           const merged = [ranges[0]];
           for (let i = 1; i < ranges.length; i++) {
             const prev = merged[merged.length - 1];
@@ -126,12 +92,10 @@
             else merged.push(ranges[i]);
           }
           let cur = 0;
-          merged.forEach(function (r) {
-            if (r[0] > cur) parent.appendChild(document.createTextNode(raw.slice(cur, r[0])));
-            const m = document.createElement('mark');
-            m.textContent = raw.slice(r[0], r[1]);
-            parent.appendChild(m);
-            cur = r[1];
+          merged.forEach(([s, e]) => {
+            if (s > cur) parent.appendChild(document.createTextNode(raw.slice(cur, s)));
+            parent.appendChild(el('mark', null, raw.slice(s, e)));
+            cur = e;
           });
           if (cur < raw.length) parent.appendChild(document.createTextNode(raw.slice(cur)));
         }
@@ -140,8 +104,8 @@
           const nodes = list.querySelectorAll('.chiri-search-item');
           if (!nodes.length) { activeIdx = -1; return; }
           activeIdx = ((nextIdx % nodes.length) + nodes.length) % nodes.length;
-          nodes.forEach(function (node, i) {
-            const on = (i === activeIdx);
+          nodes.forEach((node, i) => {
+            const on = i === activeIdx;
             node.classList.toggle('active', on);
             node.setAttribute('aria-selected', on ? 'true' : 'false');
             if (on && scroll) node.scrollIntoView({ block: 'nearest' });
@@ -150,198 +114,134 @@
 
         function renderResults(posts) {
           const s = getStrings();
-          const q = (input.value || '').trim().toLowerCase();
-          const terms = q ? q.split(/\s+/).filter(Boolean) : [];
-
+          const terms = (input.value || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
           let matched;
           if (!terms.length) {
             matched = posts.slice(0, 12);
           } else {
-            matched = [];
-            posts.forEach(function (p) {
+            const scored = [];
+            posts.forEach((p) => {
               const title = String(p.title || '').toLowerCase();
               const desc = String(p.description || '').toLowerCase();
               const slug = String(p.slug || '').toLowerCase();
               const date = String(p.pubDate || '').toLowerCase();
               let score = 0;
-              for (let i = 0; i < terms.length; i++) {
-                const t = terms[i];
-                let sTerm = 0;
-                if (title.indexOf(t) !== -1) sTerm += (title.startsWith(t) ? 12 : 8);
-                if (slug.indexOf(t) !== -1) sTerm += 4;
-                if (desc.indexOf(t) !== -1) sTerm += 3;
-                if (date.indexOf(t) !== -1) sTerm += 2;
-                if (sTerm === 0) return;
-                score += sTerm;
+              for (const t of terms) {
+                const st = (title.includes(t) ? (title.startsWith(t) ? 12 : 8) : 0) +
+                  (slug.includes(t) ? 4 : 0) + (desc.includes(t) ? 3 : 0) + (date.includes(t) ? 2 : 0);
+                if (!st) return;
+                score += st;
               }
-              matched.push({ post: p, score: score });
+              scored.push({ post: p, score });
             });
-            matched.sort(function (a, b) { return b.score - a.score; });
-            matched = matched.map(function (x) { return x.post; });
+            scored.sort((a, b) => b.score - a.score);
+            matched = scored.map((x) => x.post);
           }
 
           items = matched;
           countEl.textContent = s.countFmt(matched.length);
           list.replaceChildren();
+          if (!matched.length) { list.appendChild(el('li', 'chiri-search-empty', s.empty)); activeIdx = -1; return; }
 
-          if (!matched.length) {
-            const empty = document.createElement('li');
-            empty.className = 'chiri-search-empty';
-            empty.textContent = s.empty;
-            list.appendChild(empty);
-            activeIdx = -1;
-            return;
-          }
-
-          matched.forEach(function (post, idx) {
-            const li = document.createElement('li');
+          matched.forEach((post, idx) => {
+            const li = el('li');
             li.setAttribute('role', 'presentation');
-            const a = document.createElement('a');
-            a.className = 'chiri-search-item';
+            const a = el('a', 'chiri-search-item');
             a.href = post.url || '/';
             a.setAttribute('role', 'option');
 
-            const top = document.createElement('div');
-            top.className = 'chiri-search-item-top';
-            const titleEl = document.createElement('span');
-            titleEl.className = 'chiri-search-item-title';
+            const top = el('div', 'chiri-search-item-top');
+            const titleEl = el('span', 'chiri-search-item-title');
             appendHighlighted(titleEl, post.title || post.slug, terms);
-            const dateEl = document.createElement('span');
-            dateEl.className = 'chiri-search-item-date';
-            dateEl.textContent = post.pubDate || '';
-            top.appendChild(titleEl);
-            top.appendChild(dateEl);
+            top.append(titleEl, el('span', 'chiri-search-item-date', post.pubDate || ''));
             a.appendChild(top);
 
             if (post.description) {
-              const descEl = document.createElement('p');
-              descEl.className = 'chiri-search-item-desc';
+              const descEl = el('p', 'chiri-search-item-desc');
               appendHighlighted(descEl, post.description, terms);
               a.appendChild(descEl);
             }
 
-            a.addEventListener('pointerenter', function () { updateActive(idx, false); });
-            a.addEventListener('click', function (e) {
-              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
-                self.close(false);
-                return;
-              }
+            a.addEventListener('pointerenter', () => updateActive(idx, false));
+            a.addEventListener('click', (e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) { self.close(); return; }
               e.preventDefault();
-              self.close(false);
+              self.close();
               window.Chiri.navigateTo(a.href, { push: true });
             });
-
             li.appendChild(a);
             list.appendChild(li);
           });
-
           updateActive(0, false);
         }
 
         function loadPosts() {
           const lang = getLang();
-          if (Array.isArray(searchCache[lang])) {
-            renderResults(searchCache[lang]);
-            return;
-          }
-          const s = getStrings();
-          list.replaceChildren();
-          const loading = document.createElement('li');
-          loading.className = 'chiri-search-empty';
-          loading.textContent = s.loading;
-          list.appendChild(loading);
+          if (Array.isArray(searchCache[lang])) { renderResults(searchCache[lang]); return; }
+          list.replaceChildren(el('li', 'chiri-search-empty', getStrings().loading));
           countEl.textContent = '';
-
-          const endpoint = (lang === 'en') ? '/en/api/posts.json' : '/api/posts.json';
-          fetch(endpoint, { headers: { Accept: 'application/json' } })
-            .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-            .then(function (data) {
+          fetch(lang === 'en' ? '/en/api/posts.json' : '/api/posts.json', { headers: { Accept: 'application/json' } })
+            .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+            .then((data) => {
               const arr = Array.isArray(data) ? data : [];
               searchCache[lang] = arr;
-              if (isOpen && getLang() === lang) renderResults(arr);
+              if (dialog.open && getLang() === lang) renderResults(arr);
             })
-            .catch(function () {
-              if (!isOpen) return;
-              list.replaceChildren();
-              const err = document.createElement('li');
-              err.className = 'chiri-search-empty';
-              err.textContent = getStrings().error;
-              list.appendChild(err);
-            });
+            .catch(() => { if (dialog.open) list.replaceChildren(el('li', 'chiri-search-empty', getStrings().error)); });
         }
 
-        this.open = function () {
-          if (isOpen) return;
-          isOpen = true;
-          lastFocus = document.activeElement;
+        const ensureSearchCss = () => {
+          if (document.head.querySelector('link[href*="/css/search.css"]')) return;
+          const href = document.body.dataset.cssSearch || '/css/search.css';
+          if (window.Chiri.loadStylePersist) { window.Chiri.loadStylePersist(href, 'search'); return; }
+          const l = document.createElement('link');
+          l.rel = 'stylesheet'; l.href = href; l.setAttribute('data-chiri-persist', 'search');
+          document.head.appendChild(l);
+        };
+
+        this.open = () => {
+          if (dialog.open) return;
+          ensureSearchCss();
           syncLabels();
           input.value = '';
-          backdrop.classList.add('open');
-          backdrop.setAttribute('aria-hidden', 'false');
-          document.body.classList.add('search-open');
+          dialog.style.display = '';
+          dialog.showModal();
           loadPosts();
-          requestAnimationFrame(function () { input.focus(); });
+          requestAnimationFrame(() => input.focus());
         };
+        this.close = () => { if (dialog.open) dialog.close(); dialog.style.display = 'none'; };
+        this.isOpen = () => dialog.open;
 
-        this.close = function (restoreFocus) {
-          if (!isOpen) return;
-          isOpen = false;
-          backdrop.classList.remove('open');
-          backdrop.setAttribute('aria-hidden', 'true');
-          document.body.classList.remove('search-open');
-          if (restoreFocus !== false && lastFocus && typeof lastFocus.focus === 'function' && document.contains(lastFocus)) {
-            lastFocus.focus();
-          }
-          lastFocus = null;
-        };
-
-        this.isOpen = function () { return isOpen; };
-
-        input.addEventListener('input', function () {
-          const lang = getLang();
-          if (Array.isArray(searchCache[lang])) renderResults(searchCache[lang]);
-        });
-
-        input.addEventListener('keydown', function (e) {
-          if (e.key === 'ArrowDown') {
+        dialog.addEventListener('close', () => { dialog.style.display = 'none'; });
+        input.addEventListener('input', () => { const c = searchCache[getLang()]; if (Array.isArray(c)) renderResults(c); });
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowDown') { e.preventDefault(); updateActive(activeIdx + 1, true); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); updateActive(activeIdx - 1, true); }
+          else if (e.key === 'Enter' && activeIdx >= 0 && items[activeIdx]) {
             e.preventDefault();
-            updateActive(activeIdx + 1, true);
-          } else if (e.key === 'ArrowUp') {
-            e.preventDefault();
-            updateActive(activeIdx - 1, true);
-          } else if (e.key === 'Enter') {
-            if (activeIdx >= 0 && items[activeIdx]) {
-              e.preventDefault();
-              const targetUrl = items[activeIdx].url || '/';
-              self.close(false);
-              window.Chiri.navigateTo(new URL(targetUrl, location.origin).href, { push: true });
-            }
-          } else if (e.key === 'Escape') {
-            e.preventDefault();
+            const targetUrl = items[activeIdx].url || '/';
             self.close();
+            window.Chiri.navigateTo(new URL(targetUrl, location.origin).href, { push: true });
           }
         });
-
-        escBtn.addEventListener('click', function () { self.close(); });
-        backdrop.addEventListener('click', function (e) {
-          if (e.target === backdrop) self.close();
-        });
+        escBtn.addEventListener('click', () => self.close());
+        dialog.addEventListener('click', (e) => { if (e.target === dialog) self.close(); });
       }
     });
   }
 
   let modalEl = null;
-  function ensureModal() {
+  const ensureModal = () => {
     if (!modalEl || !document.contains(modalEl)) {
       modalEl = document.createElement('chiri-search');
       document.body.appendChild(modalEl);
     }
     return modalEl;
-  }
+  };
 
   window.Chiri.setSearchController({
-    open: function () { ensureModal().open(); },
-    close: function (restoreFocus) { if (modalEl) modalEl.close(restoreFocus); },
-    isOpen: function () { return Boolean(modalEl && modalEl.isOpen()); }
+    open: () => ensureModal().open(),
+    close: () => modalEl?.close(),
+    isOpen: () => Boolean(modalEl?.isOpen())
   });
 })();
