@@ -189,6 +189,296 @@ jobs:
             exit 1
           fi
 
+      - name: Edge-case fixture tests (Markdown / embed / config)
+        env:
+          ASAN_OPTIONS: "detect_leaks=1:abort_on_error=1:halt_on_error=1:check_initialization_order=1:strict_init_order=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+          LSAN_OPTIONS: "exitcode=23"
+        run: |
+          set -euo pipefail
+
+          TMP_DIR=$(mktemp -d)
+          SERVER_PID=""
+          cleanup() {
+            if [ -n "${SERVER_PID}" ] && kill -0 "${SERVER_PID}" 2>/dev/null; then
+              kill -KILL "${SERVER_PID}" 2>/dev/null || true
+            fi
+            rm -rf "${TMP_DIR}"
+          }
+          trap cleanup EXIT
+
+          run_server_check() {
+            local label="$1"
+            local cfg_path="$2"
+            local port="$3"
+            local log_file="${TMP_DIR}/${label}.log"
+            shift 3
+
+            ./blog -b 127.0.0.1 -p "${port}" -t 1 -c "${cfg_path}" --no-reload > "${log_file}" 2>&1 &
+            SERVER_PID=$!
+
+            local base="http://127.0.0.1:${port}"
+            local ready=0
+            for _ in $(seq 1 40); do
+              if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+                echo "::error::[${label}] Server exited prematurely"
+                cat "${log_file}"
+                exit 1
+              fi
+              if curl -sf -o /dev/null "${base}/"; then
+                ready=1
+                break
+              fi
+              sleep 0.25
+            done
+            if [ "${ready}" -ne 1 ]; then
+              echo "::error::[${label}] Server did not become ready"
+              cat "${log_file}"
+              exit 1
+            fi
+
+            for path in "$@"; do
+              local out_file="${TMP_DIR}/body_${label}.out"
+              local code
+              code=$(curl -sS --max-time 5 -o "${out_file}" -w '%{http_code}' "${base}${path}")
+              echo "[Fixture:${label}] GET ${path} -> HTTP ${code}"
+              if [ "${code}" != "200" ]; then
+                echo "::error::[${label}] GET ${path} returned HTTP ${code}"
+                head -c 500 "${out_file}" || true
+                cat "${log_file}"
+                exit 1
+              fi
+              if [ "${label}" = "fixtures" ] && [ "${path}" = "/edge-embed/" ]; then
+                if grep -q 'href="javascript:alert' "${out_file}"; then
+                  echo "::error::[::link] javascript: URL was not blocked!"
+                  exit 1
+                fi
+                if grep -q '<script>alert(1)</script>' "${out_file}"; then
+                  echo "::error::[::link] title/description attribute was not HTML-escaped!"
+                  exit 1
+                fi
+                if ! grep -q '&lt;script&gt;alert(1)&lt;/script&gt;' "${out_file}"; then
+                  echo "::error::[::link] expected escaped <script> inside link card output!"
+                  exit 1
+                fi
+                if grep -q 'data-url="https://evil.example/' "${out_file}"; then
+                  echo "::error::[::neodb] non-neodb host was accepted!"
+                  exit 1
+                fi
+                if grep -q 'https://open.spotify.com/embed/track/bad' "${out_file}"; then
+                  echo "::error::[::spotify] invalid track id was accepted!"
+                  exit 1
+                fi
+              fi
+            done
+
+            kill -TERM "${SERVER_PID}"
+            local wait_ok=0
+            for _ in $(seq 1 60); do
+              if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+                wait_ok=1
+                break
+              fi
+              sleep 0.25
+            done
+            if [ "${wait_ok}" -ne 1 ]; then
+              echo "::error::[${label}] Server did not exit after SIGTERM"
+              cat "${log_file}"
+              exit 1
+            fi
+
+            local rc=0
+            wait "${SERVER_PID}" || rc=$?
+            SERVER_PID=""
+            if [ "${rc}" -ne 0 ]; then
+              echo "::error::[${label}] Exited with status ${rc}"
+              cat "${log_file}"
+              exit "${rc}"
+            fi
+            if grep -Eq 'ERROR: (AddressSanitizer|LeakSanitizer)|runtime error:' "${log_file}"; then
+              echo "::error::[${label}] Sanitizer error detected"
+              cat "${log_file}"
+              exit 1
+            fi
+          }
+
+          # 1. Malformed config.json cases (must fall back cleanly without ASan/UBSan/LSan errors)
+          python3 - "${TMP_DIR}" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          tmp = pathlib.Path(sys.argv[1])
+          (tmp / "cfg_empty.json").write_text("", encoding="utf-8")
+          (tmp / "cfg_broken.json").write_text('{"site": {"title": "unterminated', encoding="utf-8")
+          (tmp / "cfg_types.json").write_text(
+              json.dumps({
+                  "site": {"title": 12345, "website": ["bad"], "author": None, "language": True},
+                  "general": {"contentWidth": [], "search": "yes", "themeToggle": 99},
+                  "date": {"dateFormat": {}, "dateSeparator": 7},
+                  "post": {"linkCard": "nope", "katex": []},
+                  "paths": {"contentDir": 42, "publicDir": False},
+              }),
+              encoding="utf-8",
+          )
+          huge = "X" * 4096
+          (tmp / "cfg_huge.json").write_text(
+              json.dumps({
+                  "site": {
+                      "title": huge,
+                      "titleEn": huge,
+                      "author": huge,
+                      "description": huge,
+                      "website": "https://" + ("a" * 4096) + ".example",
+                      "ogImage": huge,
+                      "icp": huge,
+                      "police": huge,
+                  },
+                  "general": {"contentWidth": "999999rem"},
+                  "date": {"dateFormat": huge, "dateSeparator": huge},
+                  "paths": {
+                      "contentDir": str(tmp / "nonexistent_content"),
+                      "publicDir": str(tmp / "nonexistent_public"),
+                  },
+              }),
+              encoding="utf-8",
+          )
+
+          # 2. Isolated fixture site with valid config + malformed link-cards.json + edge Markdown/embeds
+          content_dir = tmp / "content"
+          posts_dir = content_dir / "posts"
+          public_dir = tmp / "public"
+          posts_dir.mkdir(parents=True, exist_ok=True)
+          public_dir.mkdir(parents=True, exist_ok=True)
+
+          (tmp / "cfg_fixture.json").write_text(
+              json.dumps({
+                  "site": {
+                      "website": "https://example.test",
+                      "title": "Fixture",
+                      "titleEn": "Fixture EN",
+                      "author": "Tester",
+                      "description": "Edge case test site",
+                  },
+                  "general": {"contentWidth": "46rem", "search": True, "footer": True},
+                  "post": {"readingTime": True, "toc": True, "linkCard": True, "katex": True},
+                  "paths": {"contentDir": str(content_dir), "publicDir": str(public_dir)},
+              }),
+              encoding="utf-8",
+          )
+
+          (content_dir / "link-cards.json").write_text("{broken json", encoding="utf-8")
+          (content_dir / "about.md").write_text("---\ntitle: About\n---\n\nHello.\n", encoding="utf-8")
+          (posts_dir / "edge-empty.md").write_text("", encoding="utf-8")
+
+          long_host = "a" * 300
+          long_id = "z" * 80
+          long_line = "word " * 4000
+          edge_embed = "\ufeff" + f"""---
+          title: Embed Edge Cases
+          date: 2027-01-01
+          tags: [a, b, "c&d"]
+          ---
+
+          ::link{{url="https://example.com/ok" title="<script>alert(1)</script>" description="a&b'c\\"d" image="/images/cover.png" siteName="<b>EX</b>"}}
+          ::link{{url="javascript:alert(1)" title="bad"}}
+          ::link{{url="https://{long_host}.example/path"}}
+          ::link{{title="missing-url"}}
+          ::link{{url="https://example.com/unclosed}}
+          ::link{{a="b" c}}
+          ::link{{url="https://example.com/proto-img" image="//evil.example/x.png"}}
+
+          ::spotify{{url="https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"}}
+          ::spotify{{url="https://open.spotify.com/embed/album/1A2B3C4D5E"}}
+          ::spotify{{url="https://open.spotify.com/track/bad-id!@#"}}
+          ::spotify{{url="https://open.spotify.com/track/{long_id}"}}
+          ::spotify{{url="https://evil.example/track/4uLU6hMCjMI75M1A2tKUQC"}}
+
+          ::youtube{{id="dQw4w9WgXcQ"}}
+          ::youtube{{url="https://youtu.be/dQw4w9WgXcQ"}}
+          ::youtube{{url="https://www.youtube.com/embed/dQw4w9WgXcQ"}}
+          ::youtube{{url="https://m.youtube.com/watch?foo=1&v=dQw4w9WgXcQ&t=5"}}
+          ::youtube{{id="short"}}
+          ::youtube{{id="bad!chars!!"}}
+
+          ::bilibili{{id="BV1xx411c7mD"}}
+          ::bilibili{{url="https://www.bilibili.com/video/BV1xx411c7mD/"}}
+          ::bilibili{{id="BV1"}}
+          ::bilibili{{id="BV{'A' * 40}"}}
+          ::bilibili{{url="https://evil.example/video/BV1xx411c7mD"}}
+
+          ::github{{repo="Backsoon0/facil-blog"}}
+          ::github{{repo="noslash"}}
+          ::github{{repo="/emptyowner"}}
+          ::github{{repo="emptyname/"}}
+          ::github{{repo="{'o' * 80}/{'n' * 150}"}}
+          ::github{{repo="bad$owner/bad;name"}}
+
+          ::x{{url="https://x.com/user_1/status/123456789012345"}}
+          ::x{{url="https://twitter.com/user_2/status/987654321"}}
+          ::x{{url="https://x.com/{'u' * 30}/status/123"}}
+          ::x{{url="https://x.com/user/status/notdigits"}}
+
+          ::neodb{{url="https://neodb.social/movie/1234abcd_-"}}
+          ::neodb{{url="https://neodb.social/tv/season/5678efgh"}}
+          ::neodb{{url="https://neodb.social/podcast/9012"}}
+          ::neodb{{url="https://neodb.social/unknown/123"}}
+          ::neodb{{url="https://neodb.social/movie/{long_id}"}}
+          ::neodb{{url="https://evil.example/movie/1234"}}
+
+          ::
+          ::unknown{{url="https://example.com"}}
+          ::link{{
+
+          ```markdown
+          ::link{{url="https://example.com/inside-fence"}}
+          ::youtube{{id="dQw4w9WgXcQ"}}
+          ```
+          """.replace("\n          ", "\n")
+          (posts_dir / "edge-embed.md").write_text(edge_embed, encoding="utf-8")
+
+          edge_md = f"""---
+          title: {"标题" * 20}
+          date: 9999-99-99
+          description: unclosed quote test
+
+          ## 重复标题
+          ## 重复标题
+          ## {"A" * 200}
+
+          :::callout{{type="note" title="<b>t</b>"}}
+          callout body with missing ref [^missing] and valid ref [^fn1]
+          :::
+
+          :::tabs
+          :::tab{{label="Tab 1"}}
+          inside tab 1
+          :::
+          :::tab{{label="Tab 2"}}
+          `inline` and ![img](//evil.example/x.png) and <img src="unclosed
+          :::
+          :::
+
+          [^fn1]: footnote text
+          [^empty]:
+
+          {long_line}
+
+          ```c
+          unclosed fence with ::link{{url="https://example.com"}}
+          """.replace("\n          ", "\n")
+          (posts_dir / "edge-markdown.md").write_text(edge_md, encoding="utf-8")
+          PY
+
+          run_server_check "cfg_missing" "${TMP_DIR}/does_not_exist.json" 18082 "/"
+          run_server_check "cfg_empty" "${TMP_DIR}/cfg_empty.json" 18083 "/"
+          run_server_check "cfg_broken" "${TMP_DIR}/cfg_broken.json" 18084 "/"
+          run_server_check "cfg_types" "${TMP_DIR}/cfg_types.json" 18085 "/"
+          run_server_check "cfg_huge" "${TMP_DIR}/cfg_huge.json" 18086 "/"
+          run_server_check "fixtures" "${TMP_DIR}/cfg_fixture.json" 18087 \
+            "/" "/edge-embed/" "/edge-markdown/" "/edge-empty/" \
+            "/api/posts.json" "/rss.xml" "/atom.xml" "/sitemap.xml"
+
   tsan:
     name: TSan (Concurrent Load + Hot Reload)
     runs-on: ubuntu-latest
