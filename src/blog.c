@@ -1,5 +1,7 @@
 #include "blog.h"
 #include "embed.h"
+#include "html_enhance.h"
+#include "markdown_ext.h"
 #include "render.h"
 #include "../third_party/md4c/md4c-html.h"
 
@@ -545,19 +547,25 @@ static int parse_post_file(const char *filepath,
   size_t body_len = (size_t)(end - body);
   post->reading_minutes = estimate_reading_minutes(body, body_len);
 
-  char *preprocessed = embed_preprocess_markdown(body, body_len, link_meta, enable_link_card);
+  char *embedded = embed_preprocess_markdown(body, body_len, link_meta, enable_link_card);
+  char *preprocessed = markdown_ext_preprocess(embedded, fio_bstr_len(embedded));
+  fio_bstr_free(embedded);
   char *raw_html = render_markdown_raw(preprocessed, fio_bstr_len(preprocessed), enable_katex);
   fio_bstr_free(preprocessed);
-  post->html = inject_heading_ids_and_toc(raw_html,
-                                          fio_bstr_len(raw_html),
-                                          &post->toc,
-                                          &post->toc_count);
-  post->has_math = (enable_katex && post->html && strstr(post->html, "<x-equation") != NULL) ? 1 : 0;
+  char *toc_html = inject_heading_ids_and_toc(raw_html,
+                                              fio_bstr_len(raw_html),
+                                              &post->toc,
+                                              &post->toc_count);
+  fio_bstr_free(raw_html);
+  post->html = blog_enhance_post_html(toc_html, toc_html ? strlen(toc_html) : 0);
+  free(toc_html);
+
+  post->features = blog_detect_post_features(post->html, enable_katex);
+  post->has_math = (post->features & BLOG_FEAT_MATH) ? 1 : 0;
   if (!post->image || !post->image[0]) {
     free(post->image);
     post->image = extract_first_img_src(post->html);
   }
-  fio_bstr_free(raw_html);
   free(raw);
   return 0;
 }
@@ -621,6 +629,20 @@ static uint64_t compute_content_signature(const char *config_path,
         "css/post.min.css",
         "js/chiri.js",
         "js/chiri.min.js",
+        "js/post.js",
+        "js/post.min.js",
+        "js/lightbox.js",
+        "js/lightbox.min.js",
+        "js/embeds.js",
+        "js/embeds.min.js",
+        "js/footnotes.js",
+        "js/footnotes.min.js",
+        "js/widgets.js",
+        "js/widgets.min.js",
+        "js/search.js",
+        "js/search.min.js",
+        "js/hmr.js",
+        "js/hmr.min.js",
         "vendor/katex/katex.min.css",
         "vendor/katex/katex.min.js",
     };
@@ -720,6 +742,41 @@ static void resolve_asset_paths(const char *public_dir, blog_asset_paths_s *out)
                                  "js/chiri.min.js",
                                  "/js/chiri.js",
                                  "/js/chiri.min.js");
+  out->post_js = pick_asset_url(public_dir,
+                                "js/post.js",
+                                "js/post.min.js",
+                                "/js/post.js",
+                                "/js/post.min.js");
+  out->lightbox_js = pick_asset_url(public_dir,
+                                    "js/lightbox.js",
+                                    "js/lightbox.min.js",
+                                    "/js/lightbox.js",
+                                    "/js/lightbox.min.js");
+  out->embeds_js = pick_asset_url(public_dir,
+                                  "js/embeds.js",
+                                  "js/embeds.min.js",
+                                  "/js/embeds.js",
+                                  "/js/embeds.min.js");
+  out->footnotes_js = pick_asset_url(public_dir,
+                                     "js/footnotes.js",
+                                     "js/footnotes.min.js",
+                                     "/js/footnotes.js",
+                                     "/js/footnotes.min.js");
+  out->widgets_js = pick_asset_url(public_dir,
+                                   "js/widgets.js",
+                                   "js/widgets.min.js",
+                                   "/js/widgets.js",
+                                   "/js/widgets.min.js");
+  out->search_js = pick_asset_url(public_dir,
+                                  "js/search.js",
+                                  "js/search.min.js",
+                                  "/js/search.js",
+                                  "/js/search.min.js");
+  out->hmr_js = pick_asset_url(public_dir,
+                               "js/hmr.js",
+                               "js/hmr.min.js",
+                               "/js/hmr.js",
+                               "/js/hmr.min.js");
 }
 
 /* *****************************************************************************
@@ -950,6 +1007,7 @@ int blog_store_reload(blog_store_s *store) {
   if (!snap)
     return -1;
   snap->refcount = 1; /* owned by store->current */
+  snap->dev_mode = store->no_reload ? 0 : 1;
 
   blog_config_load(&snap->config, store->config_path);
   resolve_asset_paths(snap->config.public_dir, &snap->assets);
@@ -1097,9 +1155,9 @@ int blog_store_reload(blog_store_s *store) {
   return 0;
 }
 
-void blog_store_maybe_reload(blog_store_s *store) {
+int blog_store_maybe_reload(blog_store_s *store) {
   if (store->no_reload)
-    return;
+    return 0;
 
   int64_t now = fio_time_milli();
   fio_thread_mutex_lock(&store->lock);
@@ -1118,19 +1176,22 @@ void blog_store_maybe_reload(blog_store_s *store) {
   fio_thread_mutex_unlock(&store->lock);
 
   if (!should_check)
-    return;
+    return 0;
 
+  int reloaded = 0;
   uint64_t new_sig = compute_content_signature(store->config_path,
                                                content_dir,
                                                public_dir);
   if (new_sig != cur_sig) {
     FIO_LOG_INFO("Content or config change detected; hot-reloading blog...");
-    blog_store_reload(store);
+    if (blog_store_reload(store) == 0)
+      reloaded = 1;
   }
 
   fio_thread_mutex_lock(&store->lock);
   store->reloading = 0;
   fio_thread_mutex_unlock(&store->lock);
+  return reloaded;
 }
 
 const blog_snapshot_s *blog_store_acquire(blog_store_s *store) {

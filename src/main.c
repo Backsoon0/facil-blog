@@ -9,6 +9,7 @@
 #include <string.h>
 
 static blog_store_s g_blog;
+static uint64_t g_hmr_last_sig = 0;
 
 static const char CC_HTML_200[] =
     "public, max-age=60, s-maxage=3600, stale-while-revalidate=86400";
@@ -505,6 +506,83 @@ static void on_blog_request(fio_http_s *h) {
 }
 
 /* *****************************************************************************
+Dev-mode WebSocket Live Hot-Reload (/__hmr, disabled under --no-reload)
+***************************************************************************** */
+
+static int on_hmr_auth(fio_http_s *h) {
+  fio_str_info_s origin =
+      fio_http_request_header(h, FIO_STR_INFO2((char *)"origin", 6), 0);
+  if (!origin.buf || !origin.len)
+    return 0; /* non-browser client without Origin header */
+
+  const char *p = origin.buf;
+  size_t len = origin.len;
+  if (len > 8 && ascii_ieq(p, "https://", 8)) {
+    p += 8;
+    len -= 8;
+  } else if (len > 7 && ascii_ieq(p, "http://", 7)) {
+    p += 7;
+    len -= 7;
+  } else {
+    return -1;
+  }
+
+  const char *slash = (const char *)memchr(p, '/', len);
+  size_t auth_len = slash ? (size_t)(slash - p) : len;
+
+  fio_str_info_s host =
+      fio_http_request_header(h, FIO_STR_INFO2((char *)"host", 4), 0);
+  if (!host.buf || host.len != auth_len)
+    return -1;
+  return ascii_ieq(p, host.buf, auth_len) ? 0 : -1;
+}
+
+static void on_hmr_open(fio_http_s *h) {
+  fio_http_subscribe(h,
+                     .channel = FIO_BUF_INFO1("blog:hmr"),
+                     .on_message = FIO_HTTP_WEBSOCKET_SUBSCRIBE_DIRECT_TEXT);
+}
+
+static void on_hmr_http(fio_http_s *h) {
+  fio_http_status_set(h, 426);
+  fio_http_response_header_set(h,
+                               FIO_STR_INFO1("upgrade"),
+                               FIO_STR_INFO1("websocket"));
+  fio_http_write(h, .buf = "Upgrade Required", .len = 16, .finish = 1);
+}
+
+static int on_hmr_tick(void *udata1, void *udata2) {
+  (void)udata1;
+  (void)udata2;
+  blog_store_maybe_reload(&g_blog);
+  const blog_snapshot_s *snap = blog_store_acquire(&g_blog);
+  if (!snap)
+    return 0;
+  uint64_t sig = snap->signature;
+  blog_store_release(&g_blog, snap);
+
+  if (sig != g_hmr_last_sig) {
+    g_hmr_last_sig = sig;
+    char msg[64];
+    int n = snprintf(msg,
+                     sizeof(msg),
+                     "{\"type\":\"reload\",\"sig\":\"%08llx\"}",
+                     (unsigned long long)(sig & 0xFFFFFFFFULL));
+    if (n > 0 && (size_t)n < sizeof(msg)) {
+      fio_pubsub_publish(.channel = FIO_BUF_INFO1("blog:hmr"),
+                         .message = FIO_BUF_INFO2(msg, (size_t)n));
+    }
+  }
+  return 0;
+}
+
+static void on_hmr_start(void *udata1, void *udata2) {
+  (void)udata1;
+  (void)udata2;
+  fio_io_run_every(.fn = on_hmr_tick, .every = 800, .repetitions = -1);
+}
+
+/* *****************************************************************************
 Environment Helpers & Entry Point
 ***************************************************************************** */
 
@@ -585,6 +663,7 @@ int main(int argc, char const *argv[]) {
   char public_dir[256];
   snprintf(public_dir, sizeof(public_dir), "%s", init_snap->config.public_dir);
   size_t entry_count = init_snap->post_count;
+  g_hmr_last_sig = init_snap->signature;
   blog_store_release(&g_blog, init_snap);
 
   char url_buf[256];
@@ -595,6 +674,7 @@ int main(int argc, char const *argv[]) {
   fio_http_listener_s *listener = fio_http_listen(
       url_buf,
       .on_http = on_blog_request,
+      .on_open = no_reload ? NULL : on_hmr_open,
       .public_folder = FIO_STR_INFO1(public_dir),
       .max_age = 31536000,
       .compress_static = 1,
@@ -617,6 +697,14 @@ int main(int argc, char const *argv[]) {
   fio_http_route(listener, "/en/api/posts.json", .on_http = on_api_posts_en);
   fio_http_route(listener, "/robots.txt", .on_http = on_robots_request);
   fio_http_route(listener, "/sitemap.xml", .on_http = on_sitemap_request);
+  if (!no_reload) {
+    fio_http_route(listener,
+                   "/__hmr",
+                   .on_http = on_hmr_http,
+                   .on_authenticate_websocket = on_hmr_auth,
+                   .on_open = on_hmr_open);
+    fio_io_defer(on_hmr_start, NULL, NULL);
+  }
 
   FIO_LOG_INFO("\n"
                "  facil.io Personal Blog (Chiri Theme · zh/en i18n)\n"

@@ -412,10 +412,34 @@
 }
 
 /* Footnotes */
+.prose sup.footnote-ref {
+  line-height: 0;
+  font-size: 0.72em;
+  margin-left: 0.12em;
+}
+
+.prose sup.footnote-ref a {
+  display: inline-block;
+  padding: 0.08em 0.26em;
+  border-radius: 4px;
+  color: var(--text-secondary);
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.prose sup.footnote-ref a:hover,
+.prose sup.footnote-ref a:focus-visible {
+  color: var(--text-primary);
+  background-color: var(--code-bg);
+}
+
 .prose .footnotes {
   margin-top: 4rem;
   padding-top: 1.75rem;
   position: relative;
+  font-size: var(--font-size-s);
+  color: var(--text-secondary);
 }
 
 .prose .footnotes::before {
@@ -428,6 +452,35 @@
   background-color: var(--border);
 }
 
+.prose .footnotes ol {
+  margin: 0;
+  padding-left: 1.4rem;
+}
+
+.prose .footnotes li {
+  margin: 0.55rem 0;
+  border-radius: 6px;
+  padding: 0.15rem 0.35rem;
+  line-height: 1.65;
+}
+
+.prose .footnotes li p {
+  margin: 0;
+}
+
+.prose .footnote-backref {
+  margin-left: 0.35em;
+  color: var(--text-secondary);
+  text-decoration: none;
+  opacity: 0.65;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.prose .footnote-backref:hover {
+  opacity: 1;
+  color: var(--text-primary);
+}
+
 .prose .footnotes li.footnote-highlight,
 .prose sup.footnote-highlight {
   animation: footnote-highlight 1.35s ease-out;
@@ -436,6 +489,57 @@
 @keyframes footnote-highlight {
   0%, 87% { background-color: var(--selection); }
   100% { background-color: transparent; }
+}
+
+.chiri-footnote-popover {
+  position: fixed;
+  z-index: 1050;
+  max-width: min(24rem, calc(100vw - 2rem));
+  padding: 0.65rem 0.85rem;
+  background: var(--bg);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+  font-size: var(--font-size-s);
+  line-height: 1.6;
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition: opacity 0.14s ease-out, transform 0.14s ease-out;
+  box-sizing: border-box;
+}
+
+html.dark .chiri-footnote-popover {
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.42);
+}
+
+.chiri-footnote-popover.visible {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.chiri-footnote-popover p {
+  margin: 0;
+}
+
+.chiri-footnote-popover p + p {
+  margin-top: 0.4rem;
+}
+
+.chiri-footnote-popover code {
+  font-family: var(--mono);
+  font-size: 0.88em;
+  background: var(--code-bg);
+  padding: 0.1em 0.3em;
+  border-radius: 4px;
+}
+
+.chiri-footnote-popover a {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* Code blocks */
@@ -943,9 +1047,90 @@
 /* Chiri Interactive Web Components (lightweight MDX alternative) */
 chiri-callout,
 chiri-counter,
-chiri-tag {
+chiri-tag,
+chiri-tabs,
+.prose .chiri-callout-wrap,
+.prose .chiri-tabs-box {
   display: block;
   margin: 1.5em 0;
+}
+
+/* Tabs Component (<chiri-tabs> / <chiri-tab>) */
+.prose .chiri-tabs-box {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.prose .chiri-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0 0.6rem;
+  background: var(--code-block-bg);
+  border-bottom: 0.5px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.prose .chiri-tabs-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.prose .chiri-tab-btn {
+  background: none;
+  border: none;
+  border-bottom: 1.5px solid transparent;
+  padding: 0.6rem 0.7rem 0.55rem;
+  margin-bottom: -0.5px;
+  font-family: var(--sans);
+  font-size: var(--font-size-s);
+  font-weight: var(--font-weight-regular);
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s ease-out, border-color 0.15s ease-out;
+}
+
+.prose .chiri-tab-btn:hover {
+  color: var(--text-primary);
+}
+
+.prose .chiri-tab-btn[aria-selected='true'] {
+  color: var(--text-primary);
+  font-weight: var(--font-weight-bold);
+  border-bottom-color: var(--text-primary);
+}
+
+.prose .chiri-tabs-panels {
+  padding: 0.95rem 1.15rem;
+}
+
+.prose .chiri-tab-panel[hidden] {
+  display: none;
+}
+
+.prose .chiri-tab-panel > :first-child {
+  margin-top: 0;
+}
+
+.prose .chiri-tab-panel > :last-child {
+  margin-bottom: 0;
+}
+
+.prose .chiri-tab-panel pre {
+  margin: 0.5rem 0;
+}
+
+.prose .chiri-tab-panel > .copy-code-wrapper:first-child pre,
+.prose .chiri-tab-panel > pre:first-child {
+  margin-top: 0;
+}
+
+.prose .chiri-tab-panel > .copy-code-wrapper:last-child pre,
+.prose .chiri-tab-panel > pre:last-child {
+  margin-bottom: 0;
 }
 
 .prose .chiri-frame {
@@ -989,6 +1174,14 @@ chiri-tag {
 .prose .chiri-callout-title {
   font-weight: var(--font-weight-bold);
   margin-bottom: 0.25rem;
+}
+
+.prose .chiri-callout-content > :first-child {
+  margin-top: 0;
+}
+
+.prose .chiri-callout-content > :last-child {
+  margin-bottom: 0;
 }
 
 /* Counter Button */

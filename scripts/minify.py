@@ -301,6 +301,13 @@ def main() -> int:
     ]
     js_targets = [
         ("public/js/chiri.js", "public/js/chiri.min.js"),
+        ("public/js/post.js", "public/js/post.min.js"),
+        ("public/js/lightbox.js", "public/js/lightbox.min.js"),
+        ("public/js/embeds.js", "public/js/embeds.min.js"),
+        ("public/js/footnotes.js", "public/js/footnotes.min.js"),
+        ("public/js/widgets.js", "public/js/widgets.min.js"),
+        ("public/js/search.js", "public/js/search.min.js"),
+        ("public/js/hmr.js", "public/js/hmr.min.js"),
     ]
 
     for src_rel, dst_rel in css_targets:

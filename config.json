@@ -12,6 +12,7 @@
     "contentWidth": "46rem",
     "centeredLayout": true,
     "themeToggle": true,
+    "search": true,
     "postListDottedDivider": false,
     "footer": true,
     "fadeAnimation": true

@@ -3,6 +3,7 @@
 
 #include "config.h"
 #include "fio_runtime.h"
+#include "html_enhance.h"
 #include "i18n.h"
 
 #include <stddef.h>
@@ -30,6 +31,7 @@ typedef struct blog_post_s {
   int draft;
   int reading_minutes;
   int has_math;
+  unsigned int features;  /* BLOG_FEAT_* bitmask */
   char *html; /* rendered HTML with heading ids */
   blog_toc_item_s *toc;
   size_t toc_count;
@@ -66,11 +68,19 @@ typedef struct blog_asset_paths_s {
   const char *global_css;
   const char *post_css;
   const char *chiri_js;
+  const char *post_js;
+  const char *lightbox_js;
+  const char *embeds_js;
+  const char *footnotes_js;
+  const char *widgets_js;
+  const char *search_js;
+  const char *hmr_js;
 } blog_asset_paths_s;
 
 /* Immutable, reference-counted snapshot of all loaded blog content and pre-rendered pages. */
 typedef struct blog_snapshot_s {
   volatile size_t refcount;
+  int dev_mode;
   blog_config_s config;
   blog_asset_paths_s assets;
   char *about_html_zh;
@@ -103,7 +113,7 @@ typedef struct blog_store_s {
 void blog_store_init(blog_store_s *store, const char *config_path, int no_reload);
 void blog_store_destroy(blog_store_s *store);
 int blog_store_reload(blog_store_s *store);
-void blog_store_maybe_reload(blog_store_s *store);
+int blog_store_maybe_reload(blog_store_s *store);
 
 /* Acquire/release the current immutable snapshot.
  * In no_reload (production) mode, both functions are completely lock-free. */

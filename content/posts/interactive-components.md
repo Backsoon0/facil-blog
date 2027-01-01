@@ -29,6 +29,38 @@ draft: false
 
 <chiri-tag initial="facil.io, Chiri" placeholder="Tag Name"></chiri-tag>
 
+## 选项卡 (Tabs)
+
+使用 `<chiri-tabs>` 与 `<chiri-tab>` 可以在同一位置优雅地对比多段代码或平台指令（支持左右方向键切换）[^tabs]：
+
+<chiri-tabs>
+<chiri-tab label="GNU Make" active>
+
+```bash
+make && ./blog -p 3000 -v
+```
+
+</chiri-tab>
+<chiri-tab label="CMake">
+
+```bash
+cmake -B build && cmake --build build --config Release
+```
+
+</chiri-tab>
+<chiri-tab label="Docker">
+
+```bash
+docker build -t facil-blog . && docker run --rm -p 8080:8080 facil-blog
+```
+
+</chiri-tab>
+</chiri-tabs>
+
+## 脚注与悬停预览 (Footnotes)
+
+支持标准 Markdown 脚注语法 `[^id]` 与 `[^id]: 说明`[^fn-tip]。鼠标悬停或键盘聚焦在脚注编号上即可弹出极简预览卡片，点击则会平滑跳转并高亮对应条目。
+
 ## 折叠面板 (Details)
 
 原生 `<details>` 标签也已按 Chiri 风格做了极简定制：
@@ -40,6 +72,13 @@ draft: false
 <chiri-callout icon="🙊" framed>Ape shall never kill ape.</chiri-callout>
 <chiri-counter label="Click me"></chiri-counter>
 <chiri-tag initial="facil.io, Chiri" placeholder="Tag Name"></chiri-tag>
+<chiri-tabs>
+  <chiri-tab label="GNU Make" active>...</chiri-tab>
+  <chiri-tab label="CMake">...</chiri-tab>
+</chiri-tabs>
 ```
 
 </details>
+
+[^tabs]: `<chiri-tabs>` 原生实现 ARIA `tablist`/`tab`/`tabpanel` 语义，无需引入任何前端框架。
+[^fn-tip]: 脚注定义在 C 后端预处理阶段完成解析，并支持 *斜体*、`行内代码` 与链接等 Markdown 语法。

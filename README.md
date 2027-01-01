@@ -23,11 +23,14 @@
   - 支持 `::link`、`::github`、`::bilibili`、`::youtube`、`::spotify`、`::x`、`::neodb` 7 种 Markdown 短语法，链接卡片支持 `content/link-cards.json` 与内联属性覆盖。
 - **本地离线 KaTeX 数学公式**：
   - `md4c` 原生解析 `$...$` 与 `$$...$$`，仅在含公式的文章按需加载本地 `public/vendor/katex/` 资源（零 CDN 依赖）。
-- **轻量交互式 Web Components（零构建替代 MDX）**：
-  - 可在 `.md` 中直接使用 `<chiri-callout>`、`<chiri-counter>`、`<chiri-tag>` 与定制 `<details>` 折叠面板。
-- **静态资源预压缩与开发热重载**：
+- **悬停预加载与无刷新转场**：悬停/聚焦站内链接提前缓存 HTML，点击时结合 View Transitions API 平滑替换页面内容并按需加载 `post.css` 与 KaTeX，阅读切换接近 SPA 手感。
+- **站内即时搜索弹窗（`<chiri-search>`）**：通过顶栏搜索按钮或 `Ctrl/Cmd+K`、`/` 快捷键唤起，直接消费 `/api/posts.json` 与 `/en/api/posts.json`，支持多词过滤、关键词高亮与全键盘导航。
+- **构建期 C 预渲染与按需拆分 JS**：
+  - 代码单色语法高亮、复制代码外层按钮、`<chiri-callout>`、`<chiri-tabs>` 静态结构与图片 `<figure><figcaption>` 均在 C 端快照构建期完成预渲染（客户端零 CPU、零首屏抖动）。
+  - 前端脚本按功能拆分为核心包（`chiri.js`）与按需模块（`post` / `lightbox` / `embeds` / `footnotes` / `widgets` / `search` 懒加载 / `hmr` 仅开发模式），由 C 后端按每篇文章实际内容精准注入。
+- **静态资源预压缩与 WebSocket 自动热更新**：
   - `scripts/minify.py` 可将 `public/css/` 与 `public/js/` 下的源码压缩为 `*.min.css` / `*.min.js`；运行时在压缩文件存在且不旧于源文件时优先使用，否则自动回退源文件。
-  - 开发模式约每秒检查 `config.json`、`content/` 及前端资源变更并热重建快照；生产模式可通过 `--no-reload` 或环境变量关闭。
+  - 开发模式内置定时器检查 `config.json`、`content/` 及前端资源变更，重建快照后通过 `facil.io` 原生 WebSocket（`/__hmr` + Pub/Sub）推送至浏览器并原位无刷新更新正文（保留滚动位置）；生产模式（`--no-reload` 或环境变量）完全关闭轮询与 `/__hmr` 端点，保持读取路径无锁。
 
 ## 目录结构
 
@@ -48,7 +51,7 @@
 │   └── posts/               # Markdown 博客文章（文件名即 URL slug，*.en.md 为英文版）
 ├── public/
 │   ├── css/                 # Chiri 样式表（fonts / global / post 及其 .min.css）
-│   ├── js/                  # 交互、目录、灯箱、卡片懒加载、KaTeX 与 Web Components（chiri.js / .min.js）
+│   ├── js/                  # 核心运行时与按需分包（chiri / post / lightbox / embeds / footnotes / widgets / search / hmr）
 │   ├── fonts/               # Inter & Besley-Italic 字体
 │   ├── images/              # CC0 摄影素材与文章配图
 │   ├── vendor/katex/        # 本地离线 KaTeX 样式、脚本与数学字体
@@ -58,9 +61,11 @@
 │   ├── i18n.c/.h            # 中英双语词条系统
 │   ├── config.c/.h          # JSON 配置解析 (FIOBJ)
 │   ├── embed.c/.h           # 7 种 Chiri 内嵌指令预处理器
+│   ├── markdown_ext.c/.h    # GFM 脚注与 <chiri-callout> / <chiri-tabs> C 端预渲染
+│   ├── html_enhance.c/.h    # C 端单色语法高亮、复制按钮包装、图片 figure 与按需特性检测
 │   ├── blog.c/.h            # Markdown 扫描、Frontmatter、TOC、快照缓存、hash 路由与热重载
-│   ├── render.c/.h          # HTML / SEO / JSON-LD / RSS / Atom / JSON / robots / sitemap 渲染
-│   └── main.c               # facil.io HTTP 服务、路由与 CLI/环境变量入口
+│   ├── render.c/.h          # HTML / SEO / JSON-LD / RSS / Atom / JSON / robots / sitemap / 按需脚本注入
+│   └── main.c               # facil.io HTTP 服务、路由、开发 WebSocket HMR 与 CLI/环境变量入口
 └── third_party/
     ├── fio-stl.h            # facil.io 0.8.7 单头文件库
     └── md4c/                # MIT 协议 C 语言 Markdown 解析器
@@ -142,7 +147,7 @@ make minify              # 等价于 python scripts/minify.py
 关键配置项说明：
 
 - **`site`**：`website`（用于 `canonical`、`sitemap.xml`、RSS/Atom 与 JSON-LD 的绝对地址）、`title` / `titleEn`、`description` / `descriptionEn`、`author`、`language`（默认 `zh-CN`），以及可选的默认分享图 `ogImage`、页脚 ICP 备案号 `icp`（如 `"京ICP备XXXXXXXX号-1"`，自动链接至工信部备案系统）与公安备案号 `police`（如 `"京公网安备 11010502000000号"`，自动提取数字拼接查询链接至全国互联网安全管理服务平台）。未配置时页脚不渲染备案行。
-- **`general`**：`contentWidth`（当前配置为 `46rem`，程序内置默认 `35rem`，合法范围 `25rem`–`50rem`）、`centeredLayout`、`themeToggle`、`postListDottedDivider`、`footer`、`fadeAnimation`。
+- **`general`**：`contentWidth`（当前配置为 `46rem`，程序内置默认 `35rem`，合法范围 `25rem`–`50rem`）、`centeredLayout`、`themeToggle`、`search`（站内即时搜索开关，默认 `true`）、`postListDottedDivider`、`footer`、`fadeAnimation`。
 - **`date`**：`dateFormat`（支持 `YYYY-MM-DD`、`MM-DD-YYYY`、`DD-MM-YYYY`、`MONTH DAY YYYY`、`DAY MONTH YYYY`）、`dateSeparator`、`dateOnRight`。
 - **`post`**：`readingTime`、`toc`、`copyCode`、`imageViewer`、`linkCard`、`katex` 开关。
 - **`paths`**：`contentDir`（默认 `content`）、`publicDir`（默认 `public`）。

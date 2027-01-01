@@ -76,6 +76,7 @@ void blog_config_defaults(blog_config_s *cfg) {
   cfg->content_width_rem = 35.0;
   cfg->centered_layout = true;
   cfg->theme_toggle = true;
+  cfg->search = true;
   cfg->dotted_divider = false;
   cfg->show_footer = true;
   cfg->fade_animation = true;
@@ -157,6 +158,7 @@ int blog_config_load(blog_config_s *cfg, const char *json_path) {
   json_read_width(root, "general.contentWidth", &cfg->content_width_rem);
   json_read_bool(root, "general.centeredLayout", &cfg->centered_layout);
   json_read_bool(root, "general.themeToggle", &cfg->theme_toggle);
+  json_read_bool(root, "general.search", &cfg->search);
   json_read_bool(root, "general.postListDottedDivider", &cfg->dotted_divider);
   json_read_bool(root, "general.footer", &cfg->show_footer);
   json_read_bool(root, "general.fadeAnimation", &cfg->fade_animation);

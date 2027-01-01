@@ -9,6 +9,8 @@ add_executable(blog
   src/i18n.c
   src/config.c
   src/embed.c
+  src/markdown_ext.c
+  src/html_enhance.c
   src/blog.c
   src/render.c
   src/main.c

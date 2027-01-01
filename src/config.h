@@ -18,6 +18,7 @@ typedef struct blog_config_s {
   double content_width_rem;
   bool centered_layout;
   bool theme_toggle;
+  bool search;
   bool dotted_divider;
   bool show_footer;
   bool fade_animation;

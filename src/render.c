@@ -314,6 +314,20 @@ static const char GRADIENT_MASK_HTML[] =
     "<div class=\"gradient-mask__background\"></div>"
     "</div>";
 
+static char *append_search_toggle(char *out, const i18n_strings_s *tr) {
+  out = BSTR_LIT(out, "<button type=\"button\" id=\"search-toggle\" class=\"search-toggle\" aria-label=\"");
+  out = bstr_append_html_esc_cstr(out, tr->search_aria);
+  out = BSTR_LIT(out, "\" title=\"");
+  out = bstr_append_html_esc_cstr(out, tr->search_aria);
+  out = BSTR_LIT(
+      out,
+      "\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" aria-hidden=\"true\">"
+      "<circle cx=\"7\" cy=\"7\" r=\"4.75\" stroke=\"currentColor\" stroke-width=\"1.35\"></circle>"
+      "<path d=\"M10.75 10.75L14 14\" stroke=\"currentColor\" stroke-width=\"1.35\" stroke-linecap=\"round\"></path>"
+      "</svg></button>");
+  return out;
+}
+
 static char *append_theme_toggle(char *out, const i18n_strings_s *tr) {
   out = BSTR_LIT(out, "<button id=\"theme-toggle\" class=\"theme-toggle\" aria-label=\"");
   out = bstr_append_html_esc_cstr(out, tr->theme_aria);
@@ -610,6 +624,17 @@ static char *append_html_head(char *out,
   out = BSTR_CSTR(out, cfg->copy_code ? "enabled" : "disabled");
   out = BSTR_LIT(out, "\" data-image-viewer=\"");
   out = BSTR_CSTR(out, cfg->image_viewer ? "true" : "false");
+  out = BSTR_LIT(out, "\" data-search=\"");
+  out = BSTR_CSTR(out, cfg->search ? "true" : "false");
+  if (cfg->search) {
+    out = BSTR_LIT(out, "\" data-js-search=\"");
+    out = BSTR_CSTR(out, snap->assets.search_js);
+    out = BSTR_LIT(out, "?v=");
+    out = BSTR_CSTR(out, ver_buf);
+  }
+  if (snap->dev_mode) {
+    out = BSTR_LIT(out, "\" data-hmr=\"true");
+  }
   out = BSTR_LIT(out, "\" style=\"");
   out = BSTR_CSTR(out, width_style);
   out = BSTR_LIT(out, "\">\n<div class=\"layout-wrapper\">\n");
@@ -633,6 +658,8 @@ static char *append_header(char *out,
   if (is_home)
     out = BSTR_LIT(out, "</h1>");
   out = BSTR_LIT(out, "<div class=\"header-actions\">");
+  if (cfg->search)
+    out = append_search_toggle(out, tr);
   out = append_lang_toggle(out, tr, other_path, "lang-toggle");
   if (cfg->theme_toggle)
     out = append_theme_toggle(out, tr);
@@ -732,10 +759,27 @@ static char *append_back_to_top(char *out, const i18n_strings_s *tr) {
   return out;
 }
 
+static char *append_script_tag(char *out,
+                               const char *src,
+                               const char *ver,
+                               const char *mod_name) {
+  out = BSTR_LIT(out, "<script src=\"");
+  out = BSTR_CSTR(out, src);
+  out = BSTR_LIT(out, "?v=");
+  out = BSTR_CSTR(out, ver);
+  if (mod_name) {
+    out = BSTR_LIT(out, "\" data-chiri-mod=\"");
+    out = BSTR_CSTR(out, mod_name);
+  }
+  return BSTR_LIT(out, "\" defer></script>\n");
+}
+
 static char *append_html_tail(char *out,
                               const blog_snapshot_s *snap,
                               blog_lang_e lang,
-                              int load_katex) {
+                              int is_post,
+                              unsigned int post_features) {
+  const blog_config_s *cfg = &snap->config;
   const i18n_strings_s *tr = i18n_get(lang);
   char ver_buf[24];
   snprintf(ver_buf,
@@ -744,16 +788,24 @@ static char *append_html_tail(char *out,
            (unsigned long long)(snap->signature & 0xFFFFFFFFULL));
   out = BSTR_LIT(out, "</div>\n");
   out = append_back_to_top(out, tr);
-  if (load_katex) {
-    out = BSTR_LIT(out, "<script src=\"/vendor/katex/katex.min.js?v=");
-    out = BSTR_CSTR(out, ver_buf);
-    out = BSTR_LIT(out, "\" defer></script>\n");
+  /* Core runtime must load first so window.Chiri is defined for deferred modules */
+  out = append_script_tag(out, snap->assets.chiri_js, ver_buf, NULL);
+  if (is_post) {
+    out = append_script_tag(out, snap->assets.post_js, ver_buf, "post");
+    if ((post_features & BLOG_FEAT_IMAGES) && cfg->image_viewer)
+      out = append_script_tag(out, snap->assets.lightbox_js, ver_buf, "lightbox");
+    if (post_features & BLOG_FEAT_EMBEDS)
+      out = append_script_tag(out, snap->assets.embeds_js, ver_buf, "embeds");
+    if (post_features & BLOG_FEAT_FOOTNOTES)
+      out = append_script_tag(out, snap->assets.footnotes_js, ver_buf, "footnotes");
+    if (post_features & BLOG_FEAT_WIDGETS)
+      out = append_script_tag(out, snap->assets.widgets_js, ver_buf, "widgets");
+    if ((post_features & BLOG_FEAT_MATH) && cfg->katex)
+      out = append_script_tag(out, "/vendor/katex/katex.min.js", ver_buf, NULL);
   }
-  out = BSTR_LIT(out, "<script src=\"");
-  out = BSTR_CSTR(out, snap->assets.chiri_js);
-  out = BSTR_LIT(out, "?v=");
-  out = BSTR_CSTR(out, ver_buf);
-  return BSTR_LIT(out, "\" defer></script>\n</body>\n</html>\n");
+  if (snap->dev_mode)
+    out = append_script_tag(out, snap->assets.hmr_js, ver_buf, NULL);
+  return BSTR_LIT(out, "</body>\n</html>\n");
 }
 
 /* *****************************************************************************
@@ -849,7 +901,7 @@ char *render_home_page(const blog_snapshot_s *snap, blog_lang_e lang) {
   out = BSTR_LIT(out, "</main>\n<div>\n");
   out = append_footer(out, cfg, lang, other_path);
   out = BSTR_LIT(out, "</div>\n</div>\n");
-  out = append_html_tail(out, snap, lang, 0);
+  out = append_html_tail(out, snap, lang, 0, 0);
   return out;
 }
 
@@ -1001,7 +1053,7 @@ char *render_post_page(const blog_snapshot_s *snap,
   out = BSTR_LIT(out, "</div>\n</main>\n");
   out = append_footer(out, cfg, lang, other_path);
   out = BSTR_LIT(out, "</div>\n");
-  out = append_html_tail(out, snap, lang, use_katex);
+  out = append_html_tail(out, snap, lang, 1, post->features);
   return out;
 }
 
@@ -1037,7 +1089,7 @@ char *render_404_page(const blog_snapshot_s *snap, blog_lang_e lang) {
   out = BSTR_LIT(out, "</p>\n</main>\n<div>\n");
   out = append_footer(out, cfg, lang, other_path);
   out = BSTR_LIT(out, "</div>\n</div>\n");
-  out = append_html_tail(out, snap, lang, 0);
+  out = append_html_tail(out, snap, lang, 0, 0);
   return out;
 }
 

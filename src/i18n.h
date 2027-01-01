@@ -15,6 +15,7 @@ typedef struct i18n_strings_s {
   const char *switch_label;    /* "EN" / "中文" */
   const char *switch_title;    /* "Switch to English" / "切换到中文" */
   const char *theme_aria;      /* "切换深浅主题" / "Toggle theme" */
+  const char *search_aria;     /* "搜索文章 (Ctrl+K)" / "Search posts (Ctrl+K)" */
   const char *back_index;      /* "首页" / "index" */
   const char *toc_aria;        /* "文章目录" / "Table of contents" */
   const char *back_to_top;     /* "回到顶部" / "Back to top" */
