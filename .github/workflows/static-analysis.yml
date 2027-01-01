@@ -87,12 +87,14 @@ jobs:
           echo "Analyzing: ${SRC_FILES[*]}"
 
           # Exclude src/../third_party/ (which still matches a naive src/ header-filter).
+          # Disable DeprecatedOrUnsafeBufferHandling (Annex K not in glibc) and
+          # optin.core.EnumCastOutOfRange (triggered by facil.io's FIOBJ_TYPE_CLASS macro).
           # Keep ArrayBound/uninitialized.Assign/cert-err33-c/etc. as non-fatal warnings
           # while promoting all other enabled checks to errors.
           clang-tidy \
             --header-filter='(^|/)src/' \
             --exclude-header-filter='third_party/' \
-            --checks='-*,bugprone-*,cert-*,clang-analyzer-*,security-*,-bugprone-easily-swappable-parameters,-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling' \
+            --checks='-*,bugprone-*,cert-*,clang-analyzer-*,security-*,-bugprone-easily-swappable-parameters,-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,-clang-analyzer-optin.core.EnumCastOutOfRange' \
             --warnings-as-errors='*,-cert-err33-c,-cert-err34-c,-clang-analyzer-security.ArrayBound,-clang-analyzer-core.uninitialized.Assign,-bugprone-implicit-widening-of-multiplication-result,-bugprone-narrowing-conversions' \
             "${SRC_FILES[@]}" \
             -- \
