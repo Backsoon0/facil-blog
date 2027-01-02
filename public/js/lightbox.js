@@ -221,12 +221,23 @@
     document.addEventListener('webkitfullscreenchange', onFsChange, { signal });
     window.addEventListener('resize', () => { if (viewer.classList.contains('active')) setTransform(scale, tx, ty, false, false); }, { passive: true, signal });
 
+    const warmCss = () => {
+      const cssSrc = document.body.dataset.cssLightbox;
+      return cssSrc && window.Chiri.loadStylePersist ? window.Chiri.loadStylePersist(cssSrc, 'lightbox') : Promise.resolve();
+    };
+    window.Chiri.onIdle?.(warmCss, signal);
+    const warmOnIntent = (e) => {
+      if (e.target?.tagName === 'IMG' && e.target.dataset.preview === 'true') warmCss();
+    };
+    content.addEventListener('pointerenter', warmOnIntent, { capture: true, signal });
+    content.addEventListener('touchstart', warmOnIntent, { passive: true, signal });
+
     content.addEventListener('click', (e) => {
       if (e.target?.tagName !== 'IMG' || e.target.dataset.preview !== 'true') return;
       e.preventDefault();
-      const { src, alt } = e.target;
-      const cssSrc = document.body.dataset.cssLightbox;
-      cssSrc && window.Chiri.loadStylePersist ? window.Chiri.loadStylePersist(cssSrc, 'lightbox').then(() => show(src, alt)) : show(src, alt);
+      const src = e.target.currentSrc || e.target.src, alt = e.target.alt;
+      if (!document.body.dataset.cssLightbox || window.Chiri.isStyleReady?.('lightbox')) show(src, alt);
+      else warmCss().then(() => show(src, alt));
     }, { signal });
 
     document.addEventListener('keydown', (e) => {

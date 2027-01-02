@@ -10,7 +10,27 @@
   });
 
   const searchCache = { zh: null, en: null };
-  window.Chiri.onClearCache(() => { searchCache.zh = searchCache.en = null; });
+  const searchInflight = { zh: null, en: null };
+  window.Chiri.onClearCache(() => {
+    searchCache.zh = searchCache.en = searchInflight.zh = searchInflight.en = null;
+  });
+
+  const getLang = () => (document.body.dataset.lang || 'zh') === 'en' ? 'en' : 'zh';
+
+  function fetchPosts(lang) {
+    if (Array.isArray(searchCache[lang])) return Promise.resolve(searchCache[lang]);
+    if (searchInflight[lang]) return searchInflight[lang];
+    const req = fetch(lang === 'en' ? '/en/api/posts.json' : '/api/posts.json', { headers: { Accept: 'application/json' } })
+      .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then((data) => {
+        const arr = Array.isArray(data) ? data : [];
+        searchCache[lang] = arr;
+        return arr;
+      })
+      .finally(() => { if (searchInflight[lang] === req) searchInflight[lang] = null; });
+    searchInflight[lang] = req;
+    return req;
+  }
 
   if ('customElements' in window && !customElements.get('chiri-search')) {
     customElements.define('chiri-search', class extends HTMLElement {
@@ -49,7 +69,6 @@
 
         let items = [], activeIdx = 0;
 
-        const getLang = () => (document.body.dataset.lang || 'zh') === 'en' ? 'en' : 'zh';
         const getStrings = () => {
           const zh = getLang() === 'zh';
           return {
@@ -180,13 +199,8 @@
           if (Array.isArray(searchCache[lang])) { renderResults(searchCache[lang]); return; }
           list.replaceChildren(el('li', 'chiri-search-empty', getStrings().loading));
           countEl.textContent = '';
-          fetch(lang === 'en' ? '/en/api/posts.json' : '/api/posts.json', { headers: { Accept: 'application/json' } })
-            .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-            .then((data) => {
-              const arr = Array.isArray(data) ? data : [];
-              searchCache[lang] = arr;
-              if (dialog.open && getLang() === lang) renderResults(arr);
-            })
+          fetchPosts(lang)
+            .then((arr) => { if (dialog.open && getLang() === lang) renderResults(arr); })
             .catch(() => { if (dialog.open) list.replaceChildren(el('li', 'chiri-search-empty', getStrings().error)); });
         }
 
@@ -207,7 +221,7 @@
           dialog.style.display = '';
           dialog.showModal();
           loadPosts();
-          requestAnimationFrame(() => input.focus());
+          input.focus();
         };
         this.close = () => { if (dialog.open) dialog.close(); dialog.style.display = 'none'; };
         this.isOpen = () => dialog.open;
@@ -239,9 +253,13 @@
     return modalEl;
   };
 
+  const prefetch = () => { fetchPosts(getLang()).catch(() => {}); };
+
   window.Chiri.setSearchController({
     open: () => ensureModal().open(),
     close: () => modalEl?.close(),
-    isOpen: () => Boolean(modalEl?.isOpen())
+    isOpen: () => Boolean(modalEl?.isOpen()),
+    prefetch
   });
+  prefetch();
 })();

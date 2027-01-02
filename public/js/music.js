@@ -1,6 +1,8 @@
 /* Minimalist Chiri music runtime — hydrates C pre-rendered /partials/music.html */
 (function () {
   'use strict';
+
+  function initMusic() {
   if (window.ChiriMusic?.__initialized) return;
 
   const panel = document.getElementById('music-panel');
@@ -100,10 +102,10 @@
   document.body.appendChild(audio);
 
   const state = {
-    source: initSrc, cache: { local: localTracks, meting: null }, playlist: initSrc === 'local' ? localTracks : [],
+    source: initSrc, listSrc: 'local', cache: { local: localTracks, meting: null }, playlist: initSrc === 'local' ? localTracks : [],
     index: -1, playing: false, mode: initMode, volume: initVol, muted: false,
     lyrics: [], lrcStatus: 'none', lrcIdx: -1,
-    open: false, lrcOpen: false, listOpen: false,
+    open: false, activated: false, lrcOpen: false, listOpen: false,
     ver: 0, sver: 0, urls: [], urlIdx: 0, skipTimer: null,
     flArmed: false, flVisible: false, flWasPlaying: false
   };
@@ -170,7 +172,7 @@
     const hdr = document.getElementById('music-toggle');
     if (!hdr) {
       panel.classList.add('is-fab-anchor'); panel.style.top = panel.style.right = '';
-      fab?.classList.add('is-visible');
+      fab?.classList.toggle('is-visible', state.activated);
       return;
     }
     fab?.classList.remove('is-visible');
@@ -286,6 +288,7 @@
       frag.appendChild(b);
     });
     playlistEl.replaceChildren(frag);
+    state.listSrc = 'meting';
     applyFilter();
   }
 
@@ -335,7 +338,9 @@
     const pickFirst = (len) => state.mode === 2 ? Math.floor(Math.random() * len) : 0;
 
     if (state.source === 'local') {
-      state.playlist = localTracks; playlistEl.innerHTML = localHtml; applyFilter();
+      state.playlist = localTracks;
+      if (state.listSrc !== 'local') { playlistEl.innerHTML = localHtml; state.listSrc = 'local'; }
+      applyFilter();
       setStatus(localTracks.length ? '' : t('noSongs'));
       localTracks.length ? loadTrack(pickFirst(localTracks.length), autoPlay) : syncTrackUI();
       return;
@@ -426,6 +431,7 @@
   }
 
   function togglePlay() {
+    state.activated = true;
     if (!state.playlist.length) { switchSource(state.source, true); return; }
     if (audio.paused) {
       if (!audio.src && state.urls.length) { tryUrl(true, state.ver); return; }
@@ -518,7 +524,11 @@
   fab?.addEventListener('click', (e) => { e.stopPropagation(); togglePanel(); });
   flCloseBtn?.addEventListener('click', () => { state.flArmed = false; syncFlVisible(); flCloseBtn.blur(); });
 
-  const openPanel = () => { state.open = true; syncPos(); panel.classList.add('is-open'); syncPlayUI(); if (state.index < 0) switchSource(state.source, false); };
+  const openPanel = () => {
+    state.activated = true; state.open = true; syncPos(); void panel.offsetWidth;
+    panel.classList.add('is-open'); syncPlayUI();
+    if (state.index < 0) switchSource(state.source, false);
+  };
   const closePanel = () => { if (!state.open) return; state.open = false; panel.classList.remove('is-open'); syncPlayUI(); };
   const togglePanel = () => state.open ? closePanel() : openPanel();
 
@@ -537,4 +547,8 @@
   const syncPage = () => { syncModeUI(); syncVolUI(); syncSrcUI(); syncPlayUI(); syncPos(); };
   syncPage();
   window.ChiriMusic = { __initialized: true, togglePanel, openPanel, closePanel, togglePlay, syncPage };
+  }
+
+  window.ChiriMusicInit = initMusic;
+  initMusic();
 })();

@@ -4,6 +4,8 @@
 
   const modules = new Map();
   const loadedScripts = new Map();
+  const loadedStyles = new Map();
+  const readyStyles = new Set();
   const cacheClearers = [];
   let searchCtrl = null, searchLoading = null, musicLoading = null;
   let pageAbort = null, pageCleanups = [];
@@ -71,14 +73,40 @@
 
   function loadStylePersist(href, persistKey) {
     if (!href) return Promise.resolve();
-    if (persistKey && document.head.querySelector(`link[data-chiri-persist="${persistKey}"]`)) return Promise.resolve();
+    const key = persistKey || href;
+    if (loadedStyles.has(key)) return loadedStyles.get(key);
+    if (persistKey && document.head.querySelector(`link[data-chiri-persist="${persistKey}"]`)) {
+      readyStyles.add(key);
+      return Promise.resolve();
+    }
     const link = document.createElement('link');
     link.rel = 'stylesheet';
     link.href = href;
     if (persistKey) link.setAttribute('data-chiri-persist', persistKey);
-    const p = awaitElement(link, 2500);
+    const p = awaitElement(link, 2500, () => { readyStyles.add(key); });
     document.head.appendChild(link);
+    loadedStyles.set(key, p);
     return p;
+  }
+
+  const isConstrainedNet = () => Boolean(
+    navigator.connection?.saveData || /(^|-)2g$/i.test(navigator.connection?.effectiveType || '')
+  );
+
+  function onIdle(fn, signal) {
+    if (typeof fn !== 'function' || isConstrainedNet() || signal?.aborted) return;
+    const run = () => {
+      if (signal?.aborted) return;
+      if ('requestIdleCallback' in window) {
+        const id = requestIdleCallback(() => { if (!signal?.aborted) fn(); }, { timeout: 1200 });
+        signal?.addEventListener('abort', () => cancelIdleCallback(id), { once: true });
+      } else {
+        const id = setTimeout(() => { if (!signal?.aborted) fn(); }, 180);
+        signal?.addEventListener('abort', () => clearTimeout(id), { once: true });
+      }
+    };
+    if (document.readyState === 'complete') run();
+    else window.addEventListener('load', run, { once: true, signal });
   }
 
   /* Core UI Initializers */
@@ -151,53 +179,82 @@
     });
   }
 
-  /* Lazy Search & Music Loaders (0 B initial load) */
+  /* Lazy Search & Music Loaders (0 B on critical path, warmed on idle/intent) */
+  function warmSearch() {
+    if (document.body.dataset.search === 'false') return Promise.resolve();
+    if (searchCtrl) { searchCtrl.prefetch?.(); return Promise.resolve(); }
+    const { cssSearch, jsSearch } = document.body.dataset;
+    if (!jsSearch) return Promise.resolve();
+    searchLoading ||= Promise.all([loadStylePersist(cssSearch, 'search'), loadScript(jsSearch, 'search')])
+      .finally(() => { searchLoading = null; });
+    return searchLoading;
+  }
+
   function openSearchLazy(toggle) {
     if (document.body.dataset.search === 'false') return;
     window.ChiriMusic?.closePanel?.();
     if (searchCtrl) { toggle && searchCtrl.isOpen() ? searchCtrl.close() : searchCtrl.open(); return; }
-    const { cssSearch, jsSearch } = document.body.dataset;
-    if (!jsSearch) return;
-    searchLoading ||= Promise.all([loadStylePersist(cssSearch, 'search'), loadScript(jsSearch, 'search')])
-      .finally(() => { searchLoading = null; });
-    searchLoading.then(() => { searchCtrl?.open(); });
+    warmSearch().then(() => { searchCtrl?.open(); });
   }
 
-  function loadMusicPartial(partialSrc) {
-    if (document.getElementById('music-panel') || !partialSrc) return Promise.resolve();
+  function fetchMusicPartial(partialSrc) {
+    if (document.getElementById('music-panel') || !partialSrc) return Promise.resolve('');
     return fetch(partialSrc, { credentials: 'same-origin', headers: { Accept: 'text/html' } })
       .then((r) => r.ok ? r.text() : '')
-      .then((html) => {
-        if (!html || document.getElementById('music-panel')) return;
-        const doc = new DOMParser().parseFromString(html, 'text/html');
-        ['music-panel', 'music-fab', 'floating-lyrics'].forEach((id) => {
-          const node = doc.getElementById(id);
-          if (node && !document.getElementById(id)) document.body.appendChild(document.importNode(node, true));
-        });
-      })
-      .catch(() => {});
+      .catch(() => '');
+  }
+
+  function mountMusicPartial(html) {
+    if (!html || document.getElementById('music-panel')) return;
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    ['music-panel', 'music-fab', 'floating-lyrics'].forEach((id) => {
+      const node = doc.getElementById(id);
+      if (node && !document.getElementById(id)) document.body.appendChild(document.importNode(node, true));
+    });
+  }
+
+  function warmMusic() {
+    if (document.body.dataset.music !== 'true' || window.ChiriMusic?.__initialized) return Promise.resolve();
+    const { cssMusic, jsMusic, partialMusic } = document.body.dataset;
+    if (!jsMusic || !partialMusic) return Promise.resolve();
+    // Load CSS, partial HTML, and JS in parallel; mount DOM only after CSS is ready to avoid FOUC.
+    musicLoading ||= Promise.all([
+      loadStylePersist(cssMusic, 'music'),
+      fetchMusicPartial(partialMusic),
+      loadScript(jsMusic, 'music')
+    ]).then(([, html]) => {
+      mountMusicPartial(html);
+      window.ChiriMusicInit?.();
+    }).finally(() => { musicLoading = null; });
+    return musicLoading;
   }
 
   function toggleMusicLazy() {
     if (document.body.dataset.music !== 'true') return;
     if (window.ChiriMusic?.__initialized) { window.ChiriMusic.togglePanel(); return; }
-    const { cssMusic, jsMusic, partialMusic } = document.body.dataset;
-    if (!jsMusic || !partialMusic) return;
-    musicLoading ||= Promise.all([loadStylePersist(cssMusic, 'music'), loadMusicPartial(partialMusic)])
-      .then(() => loadScript(jsMusic, 'music'))
-      .finally(() => { musicLoading = null; });
-    musicLoading.then(() => { if (window.ChiriMusic?.__initialized) window.ChiriMusic.openPanel(); });
+    warmMusic().then(() => { if (window.ChiriMusic?.__initialized) window.ChiriMusic.openPanel(); });
+  }
+
+  function bindWarmup(btn, fn, signal) {
+    if (!btn) return;
+    btn.addEventListener('pointerenter', fn, { signal });
+    btn.addEventListener('focus', fn, { signal });
+    btn.addEventListener('touchstart', fn, { passive: true, signal });
   }
 
   function initHeaderTriggers(cfg, signal) {
     if (document.body.dataset.music === 'true') {
-      document.getElementById('music-toggle')?.addEventListener('click', (e) => {
+      const musicBtn = document.getElementById('music-toggle');
+      bindWarmup(musicBtn, warmMusic, signal);
+      musicBtn?.addEventListener('click', (e) => {
         e.preventDefault(); e.stopPropagation(); toggleMusicLazy();
       }, { signal });
       if (window.ChiriMusic?.__initialized) window.ChiriMusic.syncPage();
     }
     if (cfg.searchEnabled) {
-      document.getElementById('search-toggle')?.addEventListener('click', (e) => {
+      const searchBtn = document.getElementById('search-toggle');
+      bindWarmup(searchBtn, warmSearch, signal);
+      searchBtn?.addEventListener('click', (e) => {
         e.preventDefault(); openSearchLazy(false);
       }, { signal });
     }
@@ -434,6 +491,8 @@
     el,
     register: (name, fn) => { if (name && typeof fn === 'function') modules.set(name, fn); },
     loadStylePersist,
+    isStyleReady: (key) => readyStyles.has(key),
+    onIdle,
     addCleanup,
     navigateTo,
     clearCaches: () => { prefetchCache.clear(); cacheClearers.forEach((fn) => { try { fn(); } catch (_) {} }); },
@@ -445,5 +504,6 @@
     mountPage();
     initGlobalShortcuts();
     initPrefetchAndSoftNav();
+    onIdle(() => { warmSearch(); warmMusic(); });
   });
 })();
